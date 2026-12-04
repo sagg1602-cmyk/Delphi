@@ -15,9 +15,11 @@ export default function InterestsPage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Turning an interest on or off. One change at a time, so a slow request can't be overtaken.
+  // Turning an interest on or off. One change at a time, and none while the list is reloading:
+  // until the reload lands the rows still show the old state, so a click would compute from stale data.
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
+  const locked = togglingId !== null || interests.status === "loading";
 
   async function handleAdd(event: FormEvent) {
     event.preventDefault();
@@ -45,6 +47,7 @@ export default function InterestsPage() {
   }
 
   async function handleToggle(interest: Interest) {
+    if (locked) return;
     setTogglingId(interest.id);
     setRowError(null);
     try {
@@ -54,6 +57,7 @@ export default function InterestsPage() {
       interests.reload();
     } catch (err) {
       setRowError(err instanceof ApiError ? err.message : "Couldn't update the interest.");
+      interests.reload(); // after a dropped connection the server may have applied it: show what is saved
     } finally {
       setTogglingId(null);
     }
@@ -140,9 +144,9 @@ export default function InterestsPage() {
                   role="switch"
                   aria-checked={interest.active}
                   aria-label={`${interest.name} active`}
-                  disabled={togglingId !== null}
+                  aria-disabled={locked}
                   onClick={() => handleToggle(interest)}
-                  className={`relative h-6 w-11 shrink-0 rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-delphi/40 focus-visible:ring-offset-2 disabled:cursor-not-allowed ${
+                  className={`relative h-6 w-11 shrink-0 rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-delphi/40 focus-visible:ring-offset-2 aria-disabled:cursor-not-allowed ${
                     interest.active ? "bg-delphi" : "bg-stone-300"
                   }`}
                 >
