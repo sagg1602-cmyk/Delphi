@@ -138,3 +138,22 @@ def import_note(
         body.source_type,
         body.source_path,
     )
+
+
+@router.post("/notes/import/zip")
+def import_notes_zip(
+    file: UploadFile = File(...),
+    db: Connection = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> dict:
+    """Import the Markdown files in a ZIP export. See app/services/imports/zip_import.py."""
+    from app.services.imports.zip_import import MAX_UPLOAD_BYTES as MAX_ZIP_BYTES
+    from app.services.imports.zip_import import ZipRejected, import_zip
+
+    raw = file.file.read(MAX_ZIP_BYTES + 1)
+    if len(raw) > MAX_ZIP_BYTES:
+        raise HTTPException(status_code=413, detail="File is larger than 5 MB")
+    try:
+        return import_zip(db, user_id, raw)
+    except ZipRejected as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
