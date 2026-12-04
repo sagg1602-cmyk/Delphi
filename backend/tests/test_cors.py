@@ -67,3 +67,24 @@ def test_env_var_is_read(engine, monkeypatch):
         refused = _preflight(client, "http://localhost:3999")
     assert allowed.headers["access-control-allow-origin"] == "http://localhost:3002"
     assert "access-control-allow-origin" not in refused.headers
+
+
+def test_env_unset_gives_default(monkeypatch, tmp_path):
+    from app.core import cors
+
+    # setenv first so monkeypatch restores the variable after load_dotenv touches it
+    monkeypatch.setenv("CORS_ALLOW_ORIGINS", "placeholder")
+    monkeypatch.delenv("CORS_ALLOW_ORIGINS")
+    monkeypatch.setattr(cors, "ENV_PATH", tmp_path / "missing.env")
+    assert cors.cors_origins_from_env() == ["http://localhost:3000"]
+
+
+def test_dotenv_file_is_read(monkeypatch, tmp_path):
+    from app.core import cors
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("CORS_ALLOW_ORIGINS=http://localhost:3005, http://localhost:3006\n")
+    monkeypatch.setenv("CORS_ALLOW_ORIGINS", "placeholder")
+    monkeypatch.delenv("CORS_ALLOW_ORIGINS")
+    monkeypatch.setattr(cors, "ENV_PATH", env_file)
+    assert cors.cors_origins_from_env() == ["http://localhost:3005", "http://localhost:3006"]
