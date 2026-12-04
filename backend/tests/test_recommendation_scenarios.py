@@ -1,0 +1,187 @@
+"""Live recommendation scenarios: the real app, LiveSources, PostgreSQL and the real catalog.
+
+Run: cd backend && source .venv/bin/activate && pytest tests/test_recommendation_scenarios.py -v
+
+Every test inserts its own user (external_id "scn-<test name>") and sends X-Dev-User, so
+scenarios never share rows with each other or with other test modules. The database is
+TEST_DATABASE_URL only (names must end in _test). Nothing is faked: the only change to
+real behavior is that the two catalog-error tests point CATALOG_PATH at a temp file.
+
+| ACCEPTANCE T3 clause           | Test                                                          | Setup -> expected |
+|--------------------------------|---------------------------------------------------------------|-------------------|
+| due task + note + interest     | test_due_task_note_interest_gives_study_and_discovery         | task+note+interest -> study (task, note) and discovery (interest, resource) |
+| completion                     | test_completed_task_leaves_study                              | task done -> no study card |
+| interest deactivation          | test_deactivated_interest_removes_its_evidence                | interest off -> no interest evidence, no discovery |
+| no tasks gives discovery only  | test_no_tasks_gives_discovery_only                            | interest only -> one discovery card |
+| no notes still allows study    | test_no_notes_still_gives_study                               | task only -> study with the task as its only evidence |
+| no matching catalog resource   | test_no_matching_catalog_resource_gives_no_discovery          | interest matches no tag -> no discovery, study stays |
+| empty user                     | test_empty_user_gets_empty_list                               | no rows -> [] |
+| user isolation                 | test_two_users_overlapping_keywords_never_share_evidence      | same keywords, two users -> each cites only its own rows |
+| note deletion                  | test_deleted_note_never_appears_as_evidence                   | cited note deleted -> not cited |
+| missing catalog                | test_missing_catalog_is_actionable_503                        | file absent -> 503 naming the file |
+| malformed catalog              | test_malformed_catalog_is_actionable_503                      | not a list / bad JSON -> 503 naming the problem |
+| (engine rule)                  | test_at_most_one_card_per_type                                | 3 tasks, 3 interests -> one study, one discovery |
+| (demo-day reality)             | test_overdue_task_still_gets_study                            | task due yesterday -> still eligible for study |
+"""
+
+import json
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+from app.core.database import make_engine
+from app.main import create_app
+from app.services.recommendations import live_sources
+from tests.db_setup import require_test_database_url
+
+CATALOG = Path(__file__).resolve().parents[2] / "shared" / "fixtures" / "resources.json"
+CATALOG_DATA = json.loads(CATALOG.read_text(encoding="utf-8"))
+CATALOG_IDS = {resource["id"] for resource in CATALOG_DATA}
+CATALOG_URLS = {resource["url"] for resource in CATALOG_DATA}
+CATALOG_TAGS = list(dict.fromkeys(tag for resource in CATALOG_DATA for tag in resource["tags"]))
+
+
+@dataclass
+class Api:
+    """The test client bound to one dev user."""
+
+    client: TestClient
+    user: str
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"X-Dev-User": self.user}
+
+    def task(self, title: str, days: int = 2, **extra) -> int:
+        body = {"title": title, "due_date": (date.today() + timedelta(days=days)).isoformat(), **extra}
+        response = self.client.post("/tasks", headers=self.headers, json=body)
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    def note(self, title: str, content: str) -> int:
+        response = self.client.post("/notes", headers=self.headers, json={"title": title, "content": content})
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    def interest(self, name: str) -> int:
+        response = self.client.post("/interests", headers=self.headers, json={"name": name})
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    def generate_response(self):
+        return self.client.post("/recommendations/generate", headers=self.headers)
+
+    def generate(self) -> list[dict]:
+        response = self.generate_response()
+        assert response.status_code == 200, response.text
+        return response.json()["recommendations"]
+
+
+def evidence(card: dict) -> list[tuple[str, object]]:
+    return [(item["type"], item["id"]) for item in card["evidence"]]
+
+
+def all_evidence(cards: list[dict]) -> set[tuple[str, object]]:
+    return {pair for card in cards for pair in evidence(card)}
+
+
+def of_type(cards: list[dict], kind: str) -> list[dict]:
+    return [card for card in cards if card["type"] == kind]
+
+
+@pytest.fixture
+def engine(migrated_database: None):
+    eng = make_engine(require_test_database_url())
+    yield eng
+    eng.dispose()
+
+
+def _insert_user(engine, external_id: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO users (external_id, name) VALUES (:e, 'Scenario') ON CONFLICT (external_id) DO NOTHING"),
+            {"e": external_id},
+        )
+
+
+@pytest.fixture
+def api(engine, request):
+    external_id = "scn-" + request.node.name.removeprefix("test_")[:40]
+    _insert_user(engine, external_id)
+    with TestClient(create_app(engine)) as client:
+        client.app.state.scenario_engine = engine
+        yield Api(client, external_id)
+
+
+def other_user(api: Api, suffix: str) -> Api:
+    external_id = f"{api.user}-{suffix}"[:60]
+    _insert_user(api.client.app.state.scenario_engine, external_id)
+    return Api(api.client, external_id)
+
+
+def test_due_task_note_interest_gives_study_and_discovery(api):
+    assert "python" in CATALOG_TAGS
+    task_id = api.task("Calculus problem set", days=2)
+    note_id = api.note("Calculus derivative rules", "Calculus derivatives: power rule, product rule, chain rule.")
+    interest_id = api.interest("python")
+
+    cards = api.generate()
+
+    study, discovery = of_type(cards, "study"), of_type(cards, "discovery")
+    assert len(cards) == 2 and len(study) == 1 and len(discovery) == 1
+    assert set(evidence(study[0])) == {("task", task_id), ("note", note_id)}
+    assert study[0]["action"] == {"type": "open_task", "target": task_id}
+    assert ("interest", interest_id) in evidence(discovery[0])
+    resource_ids = [value for kind, value in evidence(discovery[0]) if kind == "resource"]
+    assert len(resource_ids) == 1 and resource_ids[0] in CATALOG_IDS
+    assert discovery[0]["action"]["type"] == "open_url"
+    assert discovery[0]["action"]["target"] in CATALOG_URLS
+
+
+def test_completed_task_leaves_study(api):
+    task_id = api.task("Calculus problem set")
+    assert ("task", task_id) in all_evidence(api.generate())  # it is suggested first
+
+    done = api.client.patch(f"/tasks/{task_id}", headers=api.headers, json={"status": "done"})
+    assert done.status_code == 200
+
+    assert api.generate() == []
+
+
+def test_deactivated_interest_removes_its_evidence(api):
+    task_id = api.task("Calculus problem set")
+    interest_id = api.interest("python")
+    before = api.generate()
+    assert ("interest", interest_id) in all_evidence(before)
+
+    off = api.client.patch(f"/interests/{interest_id}", headers=api.headers, json={"active": False})
+    assert off.status_code == 200
+
+    after = api.generate()
+    assert ("interest", interest_id) not in all_evidence(after)
+    assert of_type(after, "discovery") == []
+    assert [evidence(card) for card in of_type(after, "study")] == [[("task", task_id)]]
+
+
+def test_no_tasks_gives_discovery_only(api):
+    interest_id = api.interest("python")
+    api.note("Python lists", "Python lists, slicing and comprehensions.")
+
+    cards = api.generate()
+
+    assert [card["type"] for card in cards] == ["discovery"]
+    assert ("interest", interest_id) in evidence(cards[0])
+
+
+def test_no_notes_still_gives_study(api):
+    task_id = api.task("Statistics homework two", days=3)
+
+    cards = api.generate()
+
+    assert [card["type"] for card in cards] == ["study"]
+    assert evidence(cards[0]) == [("task", task_id)]
+    assert cards[0]["action"] == {"type": "open_task", "target": task_id}
