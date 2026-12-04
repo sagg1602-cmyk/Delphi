@@ -52,8 +52,15 @@ function DeepLinkFocus({
   const handled = useRef<string | null>(null);
 
   useEffect(() => {
+    // The link is gone (for example the sidebar "Tasks" link): drop the old notice and
+    // forget the handled id, so the same ?task= value works again next time.
+    if (!wanted) {
+      handled.current = null;
+      setMissing(false);
+      return;
+    }
     // Wait for the list. If loading failed, the page already shows an error banner.
-    if (!wanted || !tasks || handled.current === wanted) return;
+    if (!tasks || handled.current === wanted) return;
     handled.current = wanted;
 
     const task = tasks.find((t) => String(t.id) === wanted);
