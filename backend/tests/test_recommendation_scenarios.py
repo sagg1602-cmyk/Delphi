@@ -2,10 +2,12 @@
 
 Run: cd backend && source .venv/bin/activate && pytest tests/test_recommendation_scenarios.py -v
 
-Every test inserts its own user (external_id "scn-<test name>") and sends X-Dev-User, so
+Every test inserts its own user (external_id "scn-<test name without test_>") and sends X-Dev-User, so
 scenarios never share rows with each other or with other test modules. The database is
 TEST_DATABASE_URL only (names must end in _test). Nothing is faked: the only change to
-real behavior is that the two catalog-error tests point CATALOG_PATH at a temp file.
+real behavior is that the catalog-error tests point CATALOG_PATH at a temp file.
+The test database is session-scoped and nothing is cleaned up, so these tests are not
+re-runnable inside one pytest session (a second run would get 409 for a duplicate interest).
 
 | ACCEPTANCE T3 clause           | Test                                                          | Setup -> expected |
 |--------------------------------|---------------------------------------------------------------|-------------------|
@@ -43,6 +45,8 @@ CATALOG_DATA = json.loads(CATALOG.read_text(encoding="utf-8"))
 CATALOG_IDS = {resource["id"] for resource in CATALOG_DATA}
 CATALOG_URLS = {resource["url"] for resource in CATALOG_DATA}
 CATALOG_TAGS = list(dict.fromkeys(tag for resource in CATALOG_DATA for tag in resource["tags"]))
+# With no note overlap the engine picks the resource matching the most interests, lowest id first.
+FIRST_PYTHON_RESOURCE = min(r["id"] for r in CATALOG_DATA if "python" in r["tags"])
 
 
 @dataclass
@@ -110,16 +114,15 @@ def _insert_user(engine, external_id: str) -> None:
 
 @pytest.fixture
 def api(engine, request):
-    external_id = "scn-" + request.node.name.removeprefix("test_")[:40]
+    external_id = "scn-" + request.node.name.removeprefix("test_")
     _insert_user(engine, external_id)
     with TestClient(create_app(engine)) as client:
-        client.app.state.scenario_engine = engine
         yield Api(client, external_id)
 
 
 def other_user(api: Api, suffix: str) -> Api:
-    external_id = f"{api.user}-{suffix}"[:60]
-    _insert_user(api.client.app.state.scenario_engine, external_id)
+    external_id = f"{api.user}-{suffix}"
+    _insert_user(api.client.app.state.engine, external_id)
     return Api(api.client, external_id)
 
 
@@ -135,9 +138,8 @@ def test_due_task_note_interest_gives_study_and_discovery(api):
     assert len(cards) == 2 and len(study) == 1 and len(discovery) == 1
     assert set(evidence(study[0])) == {("task", task_id), ("note", note_id)}
     assert study[0]["action"] == {"type": "open_task", "target": task_id}
-    assert ("interest", interest_id) in evidence(discovery[0])
-    resource_ids = [value for kind, value in evidence(discovery[0]) if kind == "resource"]
-    assert len(resource_ids) == 1 and resource_ids[0] in CATALOG_IDS
+    assert set(evidence(discovery[0])) == {("interest", interest_id), ("resource", FIRST_PYTHON_RESOURCE)}
+    assert FIRST_PYTHON_RESOURCE in CATALOG_IDS
     assert discovery[0]["action"]["type"] == "open_url"
     assert discovery[0]["action"]["target"] in CATALOG_URLS
 
@@ -169,12 +171,14 @@ def test_deactivated_interest_removes_its_evidence(api):
 
 def test_no_tasks_gives_discovery_only(api):
     interest_id = api.interest("python")
-    api.note("Python lists", "Python lists, slicing and comprehensions.")
+    note_id = api.note("Python lists", "Python lists, slicing and comprehensions.")
 
     cards = api.generate()
 
     assert [card["type"] for card in cards] == ["discovery"]
-    assert ("interest", interest_id) in evidence(cards[0])
+    assert {("interest", interest_id), ("note", note_id)} <= set(evidence(cards[0]))
+    assert any(kind == "resource" and value in CATALOG_IDS for kind, value in evidence(cards[0]))
+    assert cards[0]["action"]["type"] == "open_url" and cards[0]["action"]["target"] in CATALOG_URLS
 
 
 def test_no_notes_still_gives_study(api):
@@ -211,27 +215,31 @@ def test_two_users_overlapping_keywords_never_share_evidence(api):
         rows[who.user] = {
             ("task", who.task("Calculus problem set")),
             ("note", who.note("Calculus derivative rules", "Calculus derivatives: power rule, chain rule.")),
+            ("interest", who.interest("python")),
         }
     assert not rows[mine.user] & rows[theirs.user]
 
     for who in (mine, theirs):
         cards = who.generate()
         assert len(of_type(cards, "study")) == 1
-        cited = all_evidence(of_type(cards, "study"))
+        # catalog resources are shared by design; only saved rows must be per user
+        cited = {pair for pair in all_evidence(cards) if pair[0] != "resource"}
         assert cited == rows[who.user], (who.user, cited)
         assert not cited & rows[next(u for u in rows if u != who.user)]
 
 
 def test_deleted_note_never_appears_as_evidence(api):
     api.task("Calculus problem set")
-    note_id = api.note("Calculus derivative rules", "Calculus derivatives: power rule, chain rule.")
+    # The first note shares more keywords with the task title, so it is the one cited.
+    note_id = api.note("Calculus derivative rules", "Calculus problem set: derivatives, power rule, chain rule.")
+    fallback_id = api.note("Calculus integration", "Integrals and antiderivatives.")
     assert ("note", note_id) in all_evidence(api.generate())  # cited while it exists
 
     assert api.client.delete(f"/notes/{note_id}", headers=api.headers).status_code == 204
 
     cards = api.generate()
-    assert of_type(cards, "study")
     assert ("note", note_id) not in all_evidence(cards)
+    assert ("note", fallback_id) in all_evidence(of_type(cards, "study"))  # retrieval still works
 
 
 def _seed_for_catalog_load(api: Api) -> None:
@@ -281,7 +289,10 @@ def test_at_most_one_card_per_type(api):
     assert len(cards) == 2
     # the earliest due date wins the study card
     assert of_type(cards, "study")[0]["action"]["target"] == task_ids[0]
-    assert set(interest_ids) >= {value for kind, value in all_evidence(cards) if kind == "interest"}
+    discovery = of_type(cards, "discovery")[0]
+    cited_interests = {value for kind, value in evidence(discovery) if kind == "interest"}
+    assert cited_interests == set(interest_ids)  # one resource matches all three interests
+    assert discovery["action"]["type"] == "open_url" and discovery["action"]["target"] in CATALOG_URLS
 
 
 def test_overdue_task_still_gets_study(api):
