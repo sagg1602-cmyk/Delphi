@@ -44,7 +44,7 @@ SYNONYMS: dict[str, list[str]] = {
     "machine learning": ["ml", "ai", "neural network", "neural networks", "deep learning", "llm", "llms", "gpt", "transformer", "transformers"],
     "artificial intelligence": ["ai", "machine learning", "neural network", "llm", "llms", "gpt"],
     "ai": ["artificial intelligence", "machine learning", "llm", "llms", "gpt"],
-    "finance": ["financial", "stock", "stocks", "market", "markets", "trading", "investing", "investment", "portfolio", "bank", "banks", "money"],
+    "finance": ["financial", "stock", "stocks", "stock market", "trading", "investing", "investment", "investor", "portfolio", "hedge fund", "credit"],
     "economics": ["economy", "economic", "inflation", "markets", "gdp"],
     "data science": ["data", "statistics", "statistical", "regression", "pandas"],
     "data-science": ["data", "statistics", "statistical", "regression", "pandas"],

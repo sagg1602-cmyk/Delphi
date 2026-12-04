@@ -24,7 +24,7 @@ def make_prompts(
     label = topic_label(parts)
     fresh = []  # prompts built on something real that just happened
     if headline:
-        fresh.append(f"Today's news: “{headline}”. What problem is this really solving, and who would pay for the solution?")
+        fresh.append(f"In the news: “{headline}”. What problem is this really solving, and who would pay for the solution?")
         fresh.append(f"Someone just reported “{headline}”. Would you bet for or against it a year from now? Write down why.")
     if paper:
         fresh.append(f"New research: “{paper}”. Read only the abstract. Which assumption would you test first?")

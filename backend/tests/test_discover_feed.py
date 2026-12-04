@@ -308,3 +308,22 @@ def test_api_notes_need_a_whole_topic_phrase(api):
     api.post("/notes", json={"title": "Credit risk", "content": "Machine learning models for credit risk."})
     [topic] = api.get("/discover/feed", params={"topic": "machine learning + finance"}).json()["topics"]
     assert [n["title"] for n in topic["sections"]["notes"]] == ["Credit risk"]
+
+
+def test_loose_words_do_not_count_as_finance():
+    assert video_match_score("Bank Encryption is Not Broken!", "", ["finance"]) == 0
+    assert video_match_score("How bad are stock valuations really?", "", ["finance"]) == 1.0
+
+
+def test_news_prompt_does_not_claim_the_headline_is_from_today():
+    out = make_prompts(parts=["finance"], headline="Banks test AI credit models", paper=None, note_title=None,
+                       today=date(2026, 12, 4))
+    assert not any(p.startswith("Today's news") for p in out)
+
+
+def test_arxiv_query_matches_title_or_abstract_within_six_months():
+    from app.services.discover.providers import arxiv_query
+
+    q = arxiv_query(["machine learning", "finance"], today=date(2026, 12, 4))
+    assert q == ('(ti:"machine learning" OR abs:"machine learning") AND (ti:finance OR abs:finance) '
+                 "AND submittedDate:[202606070000 TO 202612042359]")

@@ -12,7 +12,7 @@ import html
 import re
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import quote_plus, urlencode
 
@@ -211,9 +211,22 @@ def fetch_hn(parts: list[str], limit: int = 8) -> list[dict]:
     return parse_hn(res.json())
 
 
+ARXIV_WINDOW_DAYS = 180
+
+
+def arxiv_query(parts: list[str], today: date) -> str:
+    """Each part must appear in the title or abstract, within the last six months."""
+    def field(part: str) -> str:
+        term = f'"{part}"' if " " in part else part
+        return f"(ti:{term} OR abs:{term})"
+
+    since = (today - timedelta(days=ARXIV_WINDOW_DAYS)).strftime("%Y%m%d")
+    return " AND ".join(field(p) for p in parts) + f" AND submittedDate:[{since}0000 TO {today.strftime('%Y%m%d')}2359]"
+
+
 def fetch_arxiv(parts: list[str], limit: int = 6) -> list[dict]:
-    terms = " AND ".join(f'all:"{p}"' if " " in p else f"all:{p}" for p in parts)
-    params = {"search_query": terms, "sortBy": "submittedDate", "sortOrder": "descending", "max_results": limit}
+    # The most relevant recent papers; the feed then shows them newest first.
+    params = {"search_query": arxiv_query(parts, date.today()), "sortBy": "relevance", "max_results": limit}
     with _client() as client:
         res = client.get("https://export.arxiv.org/api/query", params=params)
         res.raise_for_status()
