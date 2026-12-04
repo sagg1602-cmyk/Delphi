@@ -49,6 +49,16 @@ export interface NoteCreate {
   source_type?: string;
 }
 
+// One hit from GET /notes/search (score is 0-1, higher is better)
+export interface NoteSearchResult {
+  note_id: number;
+  user_id: number;
+  title: string;
+  excerpt: string;
+  score: number;
+  source_type: string;
+}
+
 /* ---------- Interests (Ava) ---------- */
 
 export interface Interest {
