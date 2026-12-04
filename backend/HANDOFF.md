@@ -317,7 +317,7 @@ Notes are capped at 50,000 characters, so a file between about 50 KB and the 1 M
 
 ### POST /notes/import/zip
 
-Import the Markdown files in a ZIP export (multipart field `file`). Limits: upload 5,000,000 bytes, 20,000,000 bytes once decompressed, 200 entries, path depth 5. Only `.md` and `.markdown` entries become notes (`source_type` `markdown`, `source_path` the path inside the archive); other files, directories and macOS metadata (`__MACOSX/`, `._name`) are skipped. A title the user already has (ignoring case and extra spaces) is skipped, including a repeat inside the same archive. A bad Markdown entry (empty, binary, not UTF-8, over the note limits) or an unreadable or encrypted entry goes in `failed`; the rest still import. The response is always 200 for a readable archive, even when nothing was created.
+Import the Markdown files in a ZIP export (multipart field `file`). Limits: upload 5,000,000 bytes, 20,000,000 bytes once decompressed, 200 entries, path depth 5. Only `.md` and `.markdown` entries become notes (`source_type` `markdown`, `source_path` the path inside the archive); other files, directories and macOS metadata (`__MACOSX/`, `._name`) are skipped. A title the user already has (ignoring case and extra spaces) is skipped, including a repeat inside the same archive. A bad Markdown entry (empty, binary, not UTF-8, over the note limits), an entry whose header says it is over 1,000,000 bytes (refused before it is decompressed), or an unreadable, corrupt or encrypted entry goes in `failed`; the rest still import. The response is always 200 for a readable archive, even when nothing was created.
 
 ```text
 {"created":[{"id":27,"title":"Zip Week One","source_path":"course/week1.md"}],"skipped":[{"path":"course/diagram.png","reason":"Not a Markdown file"}],"failed":[{"path":"course/empty.md","reason":"File is empty"}]}
@@ -328,15 +328,15 @@ The whole archive is refused, and nothing is imported, in these cases, each `{"d
 
 | Status | Detail | When |
 | --- | --- | --- |
-| 415 | `File is not a ZIP archive` / `ZIP archive is corrupt` | Not a ZIP, or damaged |
-| 415 | `ZIP entry '<name>' is not allowed (absolute or parent-directory path)` | An absolute path, a drive letter, or `..` (with `/` or `\`) anywhere |
+| 415 | `File is not a ZIP archive` / `ZIP archive is corrupt` | Not a ZIP, damaged, or its entry names cannot be read |
+| 415 | `ZIP entry '<name>' is not allowed (absolute or parent-directory path)` | An absolute path, a drive-letter path such as `C:/x.md`, or `..` (with `/` or `\`) anywhere (a name like `Q: What is a limit.md` is fine) |
 | 415 | `ZIP entry '<name>' is a symlink, which is not allowed` | Any symlink entry |
 | 413 | `File is larger than 5 MB` | The upload is over 5,000,000 bytes |
 | 413 | `ZIP has more than 200 entries` | More than 200 entries, directories included |
 | 413 | `ZIP entry '<path>' is deeper than 5 levels` | A path of more than 5 parts |
 | 413 | `ZIP expands to more than 20 MB` | The declared or actual decompressed size is over 20,000,000 bytes |
 
-Nothing is written to disk; entries are read into memory against a shared 20 MB budget. The 5 MB check runs after the server has received the upload (see the single-file route).
+Entries are never extracted by name. Each is read into memory against a shared 20 MB budget, and the shared-layout parser briefly writes one entry at a time to a temporary file. The 5 MB check runs after the server has received the upload (see the single-file route).
 
 ### GET /graph
 
