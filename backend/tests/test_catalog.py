@@ -65,8 +65,8 @@ def test_invalid_json(tmp_path):
         load_catalog(path)
     message = str(exc.value)
     assert message.startswith(str(path))
-    assert "invalid JSON" in message
-    assert "line 3" in message
+    assert "invalid JSON at line 3 column 1" in message
+    assert "Expecting" in message
 
 
 def test_not_utf8_text(tmp_path):
@@ -86,9 +86,7 @@ def test_entry_missing_field_names_entry_and_field(tmp_path):
     del bad["url"]
     with pytest.raises(CatalogError) as exc:
         load_catalog(_write(tmp_path, [bad]))
-    message = str(exc.value)
-    assert "r1" in message
-    assert "url" in message
+    assert str(exc.value).endswith("entry 'r1': missing field 'url'")
 
 
 def test_duplicate_ids(tmp_path):
@@ -102,20 +100,60 @@ def test_duplicate_ids(tmp_path):
 def test_non_http_url_rejected(tmp_path):
     with pytest.raises(CatalogError) as exc:
         load_catalog(_write(tmp_path, [_entry(url="javascript:alert(1)")]))
-    assert "url" in str(exc.value)
+    message = str(exc.value)
+    assert "entry 'r1'" in message
+    assert "http://" in message
+    assert "javascript:alert(1)" in message
 
 
 def test_validate_catalog_reports_every_problem():
     problems = validate_catalog([_entry(url="ftp://x"), "not an object"])
-    assert len(problems) >= 2
+    assert len(problems) == 2
+    assert "entry 'r1': url must start with http:// or https://" in problems[0]
+    assert problems[1] == "entry #1 must be an object, got str"
 
 
 def test_long_problem_list_is_truncated(tmp_path):
     entries = [_entry(id=f"r{i}", url="ftp://x") for i in range(20)]
     with pytest.raises(CatalogError) as exc:
         load_catalog(_write(tmp_path, entries))
-    assert "more" in str(exc.value)
-    assert str(exc.value).count("url") <= 8
+    message = str(exc.value)
+    assert message.endswith("; ... and 15 more")
+    assert message.count("url must start with") == 5
+
+
+@pytest.mark.parametrize(
+    "overrides, fragment",
+    [
+        ({"tags": None}, "tags must be a list"),
+        ({"tags": "python"}, "tags must be a list"),
+        ({"tags": [1]}, "tags must contain only non-empty strings"),
+        ({"tags": ["python", None]}, "tags must contain only non-empty strings"),
+        ({"tags": ["python", " "]}, "tags must contain only non-empty strings"),
+        ({"title": None}, "title must be a non-empty string"),
+        ({"title": 5}, "title must be a non-empty string"),
+        ({"title": ""}, "title must be a non-empty string"),
+        ({"description": " "}, "description must be a non-empty string"),
+        ({"content_type": None}, "content_type must be a non-empty string"),
+        ({"estimated_minutes": "10"}, "estimated_minutes must be a positive integer"),
+        ({"estimated_minutes": True}, "estimated_minutes must be a positive integer"),
+        ({"estimated_minutes": 0}, "estimated_minutes must be a positive integer"),
+        ({"id": None}, "id must be a non-empty string"),
+        ({"id": 7}, "id must be a non-empty string"),
+        ({"id": ["x"]}, "id must be a non-empty string"),
+    ],
+)
+def test_wrong_typed_field_is_rejected(tmp_path, overrides, fragment):
+    problems = validate_catalog([_entry(**overrides)])
+    assert any(fragment in problem for problem in problems), problems
+    with pytest.raises(CatalogError, match="catalog|entry"):
+        load_catalog(_write(tmp_path, [_entry(**overrides)]))
+
+
+def test_generate_503_when_tags_are_wrong_type(migrated_database, monkeypatch, tmp_path):
+    response = _seed_and_generate(monkeypatch, _write(tmp_path, [_entry(tags=None)]))
+    assert response.status_code == 503
+    assert "tags must be a list" in response.json()["detail"]
 
 
 def _seed_and_generate(monkeypatch, catalog_path: Path | None):
