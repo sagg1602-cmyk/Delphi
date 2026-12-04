@@ -2,7 +2,7 @@
 
 One place for the contract and how to run it. There is no login. Send `X-Dev-User: dev-user-1`, or send no header and the API uses `dev-user-1`. JSON `user_id` stays an integer. `dev-user-1` is user id `1`.
 
-The live docs are at http://localhost:8000/docs while the server is running. `swagger.html` in this folder is the saved Week 1 page, so it does not list the new routes.
+The live docs are at http://localhost:8000/docs while the server is running, and the live schema is http://localhost:8000/openapi.json. Those are current. `swagger.html` in this folder is the saved Week 1 page and is stale: it does not list the newer routes (search and recommendations). Do not use it.
 
 A route is the web address. JSON is the text format of the data. snake_case means names like `due_date`.
 
@@ -24,14 +24,14 @@ A saved interest:
 
 | What we agree on | What it means | Delphi, as built |
 | --- | --- | --- |
-| The path (URL) | The web address of the resource | `/health`, `/notes`, `/notes/{id}`, `/tasks`, `/tasks/{id}`, `/interests`, `/interests/{id}`. No `/api/v1`. Local address: http://localhost:8000. |
+| The path (URL) | The web address of the resource | `/health`, `/notes`, `/notes/{id}`, `/notes/search`, `/tasks`, `/tasks/{id}`, `/interests`, `/interests/{id}`, `/recommendations/generate`. No `/api/v1`. Local address: http://localhost:8000. |
 | The HTTP method | The action | GET fetches, POST creates, PATCH changes, DELETE removes. |
 | The request body | Data sent to the server | Names use snake_case. Do not send `id` or `user_id`. A PATCH sends only the fields to change. |
 | The response body | Data the server sends back | Creating and updating return the whole saved item. Lists are plain arrays, newest first. No wrapper object. |
-| Error handling | What a failure looks like | 422 means the data was invalid. 404 `{"detail": "Note not found"}` is a missing note or someone else's note. Tasks and interests use the same shape. An unknown `X-Dev-User` is 404 `{"detail": "User not found"}`. A repeated interest name for the same user is 409. 503 means the database is unreachable. |
+| Error handling | What a failure looks like | 422 means the data was invalid. 404 `{"detail": "Note not found"}` is a missing note or someone else's note. Tasks and interests use the same shape. An unknown `X-Dev-User` is 404 `{"detail": "User not found"}`. A repeated interest name for the same user is 409. 503 `{"detail": "Database unavailable"}` means the database is unreachable. 503 `{"detail": "Recommendation catalog unavailable: <path>: <problem>"}` is `POST /recommendations/generate` when `shared/fixtures/resources.json` is missing, is not valid JSON, or has an invalid entry. The message names the file and the problem, and there is no fallback list. |
 | Authentication | How we know who is calling | Header `X-Dev-User`. This is a local development header, not login. A missing header means `dev-user-1`. `get_current_user_id` in `app/api/deps.py` is the only function a later authentication change replaces. |
 
-**Who needs what.** Xitlaly and Youssef: import from `app.repositories` while the working directory is `backend/`. The function list and columns are in [app/repositories/SCHEMA.md](app/repositories/SCHEMA.md). Youssef's active rows are `list_active_tasks` (`status` is `todo`) and `list_active_interests` (`active` is true). `GET /tasks` still returns done tasks. Miya: the examples below, and the browser rule that allows only http://localhost:3000. `allow_headers` is `*`, so the browser may send `X-Dev-User`. Maddie: `POST /notes` accepts `title`, `content`, `source_type`, and `source_path`. Do not send the file's line-2 id. The server assigns `id`. `source_path` is the file path, and it can be omitted.
+**Who needs what.** Xitlaly and Youssef: import from `app.repositories` while the working directory is `backend/`. The function list and columns are in [app/repositories/SCHEMA.md](app/repositories/SCHEMA.md). Youssef's active rows are `list_active_tasks` (`status` is `todo`) and `list_active_interests` (`active` is true). `GET /tasks` still returns done tasks. Miya: the examples below, and the browser rule: the API allows only the origins in `CORS_ALLOW_ORIGINS` (default `http://localhost:3000`; see Configuration). `allow_headers` is `*`, so the browser may send `X-Dev-User`. Maddie: `POST /notes` accepts `title`, `content`, `source_type`, and `source_path`. Do not send the file's line-2 id. The server assigns `id`. `source_path` is the file path, and it can be omitted.
 
 ## Repository functions
 
@@ -94,6 +94,7 @@ cp .env.example .env
 | --- | --- |
 | `DATABASE_URL` | Connection string for the development database `delphi`. Alembic, the API, and `python -m app.seed` read this. |
 | `TEST_DATABASE_URL` | Connection string for `delphi_test`. Pytest reads this and refuses to run if the database name does not end in `_test`. Tests never read `DATABASE_URL`. |
+| `CORS_ALLOW_ORIGINS` | Browser origins allowed to call the API, comma-separated exact origins such as `http://localhost:3000,http://localhost:3002`. Default when unset or blank: `http://localhost:3000`. `*` is refused: the API will not start and the error names this variable. Restart uvicorn after changing it. |
 
 ## Install and run
 
@@ -297,17 +298,29 @@ HTTP 200
 From `backend/`, with the virtualenv active and `delphi_test` created:
 
 ```bash
-pytest test_main.py tests/test_retrieval.py tests/test_fixture_checks.py test_recommendations_api.py
+pytest
 ```
 
-That rebuilds `delphi_test` from the migration, then checks persistence, completion, deletion, interest deactivation, the second user, search, recommendations from saved rows, the fictional notes, and health. `test_recommendations_api.py` does not use PostgreSQL. Pytest never connects to the `delphi` database.
+A bare `pytest` runs `test_main.py`, `tests/` and `test_recommendations_api.py` (the paths are set in `backend/pytest.ini`). It rebuilds `delphi_test` from the migration, then checks persistence, completion, deletion, interest deactivation, the second user, search, recommendations from saved rows, the catalog validator and its 503, CORS origins, the fictional notes, and health. `test_recommendations_api.py` does not use PostgreSQL. Pytest never connects to the `delphi` database.
 
-`pytest` with no paths also collects `app/services/recommendations/test_engine.py`. That file imports `backend.app` and is run from the repository root, not from `backend/`. `tests/test_import_notes.py` is skipped: `POST /notes/import` is not a registered route.
+The full MVP loop on the `_test` database (create, generate, complete, deactivate, delete, a second user, restart) is one test, also part of the run above:
+
+```bash
+pytest tests/test_live_smoke.py -v
+```
+
+The recommendation engine's unit tests import `backend.app`, so they run from the repository root, not from `backend/`:
+
+```bash
+backend/.venv/bin/python -m unittest backend.app.services.recommendations.test_engine
+```
+
+`tests/test_import_notes.py` is skipped: `POST /notes/import` is not a registered route.
 
 A pass looks like this:
 
 ```text
-55 passed, 1 warning
+95 passed, 1 skipped, 1 warning
 ```
 
 The warning says Starlette would prefer the `httpx2` package. The tests use `httpx`, and they still pass.
@@ -395,7 +408,7 @@ Each body is `[]`.
 - Seed: `backend/app/seed.py`
 - `backend/main.py` and `backend/database.py` are the run commands and call those modules
 
-CORS allows only `http://localhost:3000`. Allowed methods include GET, POST, PATCH, and DELETE.
+CORS allows the origins in `CORS_ALLOW_ORIGINS` (default `http://localhost:3000`, read from `backend/.env` or the environment by `app/core/cors.py`). Allowed methods include GET, POST, PATCH, and DELETE. A value that is invalid, such as `*`, stops the API at startup with an error that names the variable.
 
 `X-Dev-User` is a local development header, not login.
 
