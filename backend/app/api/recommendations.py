@@ -1,5 +1,7 @@
 """Generate recommendations on demand without saving them."""
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.api.deps import get_current_user_id
@@ -8,6 +10,7 @@ from app.services.recommendations.catalog import CatalogError
 from app.services.recommendations.context import build_user_context
 from app.services.recommendations.engine import generate_recommendations
 
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/recommendations",
@@ -38,6 +41,7 @@ def get_recommendation_context(
                 sources=sources,
             )
     except CatalogError as exc:
+        logger.warning("Recommendation catalog unavailable: %s", exc)
         raise HTTPException(
             status_code=503,
             detail=f"Recommendation catalog unavailable: {exc}",
