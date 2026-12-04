@@ -1,9 +1,13 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { Search, Bell } from "lucide-react";
+import DevUserSwitch from "@/components/DevUserSwitch";
+import NoteSearch from "@/components/NoteSearch";
+import Reminders from "@/components/Reminders";
+import { getDevUser, resolveDevUser, type DevUser } from "@/lib/dev-user";
 
-const userName = "Miya"; // Replace with the signed-in user once auth exists
+// Fictional students for the two local dev users (docs/demo-student.md). Not login.
+const DISPLAY_NAMES: Record<DevUser, string> = { "dev-user-1": "Alex", "dev-user-2": "Sam" };
 
 // The greeting depends on the viewer's clock, so the server renders
 // "Welcome back" and the browser swaps in the time-of-day version.
@@ -12,27 +16,30 @@ function greetingNow() {
   return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 }
 const noSubscribe = () => () => {};
+const envDefaultUser = () => resolveDevUser(null, process.env.NEXT_PUBLIC_DEV_USER);
 
 export default function TopBar() {
   const greeting = useSyncExternalStore(noSubscribe, greetingNow, () => "Welcome back");
+  const user = useSyncExternalStore(noSubscribe, getDevUser, envDefaultUser);
+  const name = DISPLAY_NAMES[user];
 
   return (
     <header className="flex gap-4">
       <div className="rounded-2xl border border-stone-200 bg-white px-6 py-4">
         <h1 className="text-3xl font-semibold tracking-tight text-stone-900">
-          {greeting}, <span className="font-normal">{userName}</span>
+          {greeting}, <span className="font-normal">{name}</span>
         </h1>
       </div>
 
-      <div className="flex flex-1 items-center gap-4 rounded-2xl border border-stone-200 bg-white px-4">
-        <div className="flex flex-1 items-center gap-2 rounded-xl border border-stone-200 px-3 py-2.5 text-sm text-stone-400">
-          <Search className="h-4 w-4" />
-          <span className="flex-1">Search notes, topics, or ask Delphi…</span>
-          <kbd className="rounded border border-stone-200 px-1.5 text-xs">⌘K</kbd>
-        </div>
-        <Bell className="h-5 w-5 text-stone-500" />
-        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-delphi text-sm font-semibold text-white">
-          M
+      <div className="relative z-40 flex flex-1 items-center gap-4 rounded-2xl border border-stone-200 bg-white px-4">
+        <NoteSearch />
+        <DevUserSwitch />
+        <Reminders />
+        <div
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-delphi text-sm font-semibold text-white"
+          aria-hidden="true"
+        >
+          {name.charAt(0)}
         </div>
       </div>
     </header>

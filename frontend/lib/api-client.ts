@@ -3,6 +3,7 @@
 // so the base URL, the dev header and error handling all live in one file.
 
 import sampleRecommendations from "@/data/sample_recommendations.json"; // copy of shared/fixtures/recommendations_week2.output.json
+import { getDevUser } from "@/lib/dev-user";
 import type {
   Evidence,
   Health,
@@ -10,7 +11,9 @@ import type {
   InterestCreate,
   InterestUpdate,
   Note,
+  DiscoverFeed,
   NoteCreate,
+  NoteSearchResult,
   RawRecommendation,
   Recommendation,
   Task,
@@ -24,9 +27,6 @@ export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:800
 
 // true = Today uses the sample fixture instead of the live endpoint.
 export const USE_FIXTURES = process.env.NEXT_PUBLIC_USE_FIXTURES === "true";
-
-// Dev-only stand-in for login. Every request says "I am dev-user-1".
-const DEV_USER = "dev-user-1";
 
 /* ---------- Errors ---------- */
 
@@ -73,7 +73,8 @@ async function request<T>(path: string, options: { method?: string; body?: unkno
       method,
       headers: {
         Accept: "application/json",
-        "X-Dev-User": DEV_USER,
+        // Dev-only stand-in for login, resolved on every request (see lib/dev-user.ts).
+        "X-Dev-User": getDevUser(),
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -163,13 +164,17 @@ export const api = {
   listNotes: () => request<Note[]>("/notes"),
   createNote: (note: NoteCreate) => request<Note>("/notes", { method: "POST", body: note }),
   deleteNote: (id: number) => request<void>(`/notes/${id}`, { method: "DELETE" }), // below the cut line
-  searchNotes: (q: string) => request<Note[]>(`/notes/search?q=${encodeURIComponent(q)}`), // below the cut line
+  searchNotes: (q: string) => request<NoteSearchResult[]>(`/notes/search?q=${encodeURIComponent(q)}`),
 
   // Interests (below the cut line)
   listInterests: () => request<Interest[]>("/interests"),
   createInterest: (interest: InterestCreate) => request<Interest>("/interests", { method: "POST", body: interest }),
   updateInterest: (id: number, changes: InterestUpdate) =>
     request<Interest>(`/interests/${id}`, { method: "PATCH", body: changes }),
+
+  // Discover: live news, videos, learning and research for an interest or "a + b" topic
+  getDiscoverFeed: (topic?: string) =>
+    request<DiscoverFeed>(topic ? `/discover/feed?topic=${encodeURIComponent(topic)}` : "/discover/feed"),
 
   // Recommendations: live endpoint, or the sample fixture in fixture mode
   generateRecommendations: async (): Promise<Recommendation[]> => {

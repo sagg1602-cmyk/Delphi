@@ -49,6 +49,16 @@ export interface NoteCreate {
   source_type?: string;
 }
 
+// One hit from GET /notes/search (score is 0-1, higher is better)
+export interface NoteSearchResult {
+  note_id: number;
+  user_id: number;
+  title: string;
+  excerpt: string;
+  score: number;
+  source_type: string;
+}
+
 /* ---------- Interests (Ava) ---------- */
 
 export interface Interest {
@@ -118,4 +128,52 @@ export interface RawRecommendation {
 export interface Health {
   status: string;
   database: string;
+}
+
+/* ---------- Discover feed (GET /discover/feed, ADR-008) ---------- */
+
+export type DiscoverKind = "news" | "discussion" | "video" | "reference" | "course" | "tutorial" | "paper";
+
+export interface DiscoverItem {
+  id: string;
+  kind: DiscoverKind;
+  title: string;
+  url: string;
+  source: string;
+  published_at: string | null;
+  summary: string;
+  thumbnail: string | null;
+  provider: string;
+}
+
+export interface DiscoverNote {
+  note_id: number;
+  title: string;
+  excerpt: string;
+}
+
+export interface DiscoverSource {
+  provider: string;
+  ok: boolean;
+  count?: number;
+  detail?: string;
+}
+
+export interface DiscoverTopic {
+  topic: string;
+  sections: {
+    news: DiscoverItem[];
+    watch: DiscoverItem[];
+    learn: DiscoverItem[];
+    research: DiscoverItem[];
+    notes: DiscoverNote[];
+  };
+  prompts: string[];
+  search_links: { youtube: string };
+  sources: DiscoverSource[];
+}
+
+export interface DiscoverFeed {
+  generated_at: string;
+  topics: DiscoverTopic[];
 }

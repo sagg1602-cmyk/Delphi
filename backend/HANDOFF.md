@@ -2,7 +2,7 @@
 
 One place for the contract and how to run it. There is no login. Send `X-Dev-User: dev-user-1`, or send no header and the API uses `dev-user-1`. JSON `user_id` stays an integer. `dev-user-1` is user id `1`.
 
-The live docs are at http://localhost:8000/docs while the server is running. `swagger.html` in this folder is the saved Week 1 page, so it does not list the new routes.
+The live docs are at http://localhost:8000/docs while the server is running, and the live schema is http://localhost:8000/openapi.json. Those are current. `swagger.html` in this folder is the saved Week 1 page and is stale: it does not list the newer routes (search and recommendations). Do not use it.
 
 A route is the web address. JSON is the text format of the data. snake_case means names like `due_date`.
 
@@ -24,14 +24,14 @@ A saved interest:
 
 | What we agree on | What it means | Delphi, as built |
 | --- | --- | --- |
-| The path (URL) | The web address of the resource | `/health`, `/notes`, `/notes/{id}`, `/tasks`, `/tasks/{id}`, `/interests`, `/interests/{id}`. No `/api/v1`. Local address: http://localhost:8000. |
+| The path (URL) | The web address of the resource | `/health`, `/notes`, `/notes/{id}`, `/notes/search`, `/notes/import`, `/notes/import/zip`, `/graph`, `/discover`, `/tasks`, `/tasks/{id}`, `/interests`, `/interests/{id}`, `/recommendations/generate`. No `/api/v1`. Local address: http://localhost:8000. |
 | The HTTP method | The action | GET fetches, POST creates, PATCH changes, DELETE removes. |
 | The request body | Data sent to the server | Names use snake_case. Do not send `id` or `user_id`. A PATCH sends only the fields to change. |
 | The response body | Data the server sends back | Creating and updating return the whole saved item. Lists are plain arrays, newest first. No wrapper object. |
-| Error handling | What a failure looks like | 422 means the data was invalid. 404 `{"detail": "Note not found"}` is a missing note or someone else's note. Tasks and interests use the same shape. An unknown `X-Dev-User` is 404 `{"detail": "User not found"}`. A repeated interest name for the same user is 409. 503 means the database is unreachable. |
+| Error handling | What a failure looks like | 422 means the data was invalid. 404 `{"detail": "Note not found"}` is a missing note or someone else's note. Tasks and interests use the same shape. An unknown `X-Dev-User` is 404 `{"detail": "User not found"}`. A repeated interest name for the same user is 409. 503 `{"detail": "Database unavailable"}` means the database is unreachable (`GET /health` is the one exception: it answers 503 `{"status": "error", "database": "unreachable"}`). 503 `{"detail": "Recommendation catalog unavailable: <path>: <problem>"}` is `POST /recommendations/generate` when `shared/fixtures/resources.json` is missing, is not valid JSON, or has an invalid entry. The message names the file and the problem, and there is no fallback list. |
 | Authentication | How we know who is calling | Header `X-Dev-User`. This is a local development header, not login. A missing header means `dev-user-1`. `get_current_user_id` in `app/api/deps.py` is the only function a later authentication change replaces. |
 
-**Who needs what.** Xitlaly and Youssef: import from `app.repositories` while the working directory is `backend/`. The function list and columns are in [app/repositories/SCHEMA.md](app/repositories/SCHEMA.md). Youssef's active rows are `list_active_tasks` (`status` is `todo`) and `list_active_interests` (`active` is true). `GET /tasks` still returns done tasks. Miya: the examples below, and the browser rule that allows only http://localhost:3000. `allow_headers` is `*`, so the browser may send `X-Dev-User`. Maddie: `POST /notes` accepts `title`, `content`, `source_type`, and `source_path`. Do not send the file's line-2 id. The server assigns `id`. `source_path` is the file path, and it can be omitted.
+**Who needs what.** Xitlaly and Youssef: import from `app.repositories` while the working directory is `backend/`. The function list and columns are in [app/repositories/SCHEMA.md](app/repositories/SCHEMA.md). Youssef's active rows are `list_active_tasks` (`status` is `todo`) and `list_active_interests` (`active` is true). `GET /tasks` still returns done tasks. Miya: the examples below, and the browser rule: the API allows only the origins in `CORS_ALLOW_ORIGINS` (default `http://localhost:3000`; see Configuration). `allow_headers` is `*`, so the browser may send `X-Dev-User`. Maddie: `POST /notes` accepts `title`, `content`, `source_type`, and `source_path`. Do not send the file's line-2 id. The server assigns `id`. `source_path` is the file path, and it can be omitted.
 
 ## Repository functions
 
@@ -94,6 +94,7 @@ cp .env.example .env
 | --- | --- |
 | `DATABASE_URL` | Connection string for the development database `delphi`. Alembic, the API, and `python -m app.seed` read this. |
 | `TEST_DATABASE_URL` | Connection string for `delphi_test`. Pytest reads this and refuses to run if the database name does not end in `_test`. Tests never read `DATABASE_URL`. |
+| `CORS_ALLOW_ORIGINS` | Browser origins allowed to call the API, comma-separated exact origins such as `http://localhost:3000,http://localhost:3002`. Default when unset or blank: `http://localhost:3000`. `*` is refused: the API will not start and the error names this variable. Restart uvicorn after changing it. |
 
 ## Install and run
 
@@ -263,6 +264,102 @@ HTTP 200
 
 Send `active` true to turn it back on. A missing interest is HTTP 404 `{"detail":"Interest not found"}`.
 
+### GET /notes/search
+
+```bash
+curl -s -w "\nHTTP %{http_code}\n" "http://localhost:8000/notes/search?q=binary%20search&limit=2"
+```
+
+```text
+[{"note_id":3,"user_id":1,"title":"Binary Search","excerpt":"Binary search finds a target in a sorted list by repeatedly halving the search range. Compare the middle element to the target, then discard the half that canno...","score":0.406,"source_type":"manual"}]
+HTTP 200
+```
+
+`q` is the query (a stopword-only or empty query returns `[]`). `limit` is 1 to 20 and defaults to 5. Each result has `note_id`, `user_id`, `title`, `excerpt`, `score`, and `source_type`, and only the caller's notes are searched. The ids in this example and in the generate example below come from the fictional notes loaded with `load_notes`.
+
+### POST /recommendations/generate
+
+```bash
+curl -s -w "\nHTTP %{http_code}\n" -X POST http://localhost:8000/recommendations/generate
+```
+
+```text
+{"recommendations":[{"id":"study-1","type":"study","title":"Work on Practice binary search in Python","reason":"Practice binary search in Python is due in 2 day(s). Your note \"Binary Search\" shares topic keywords and may help you get started.","estimated_minutes":25,"evidence":[{"type":"task","id":1,"label":"Practice binary search in Python"},{"type":"note","id":3,"label":"Binary Search"}],"action":{"type":"open_task","target":1}},{"id":"discovery-res-16","type":"discovery","title":"Explore scikit-learn: Linear Models","reason":"This catalog resource matches your active interests: Python, data-science. It also shares topic keywords with \"Linear Regression\".","estimated_minutes":15,"evidence":[{"type":"interest","id":1,"label":"Python"},{"type":"interest","id":2,"label":"data-science"},{"type":"resource","id":"res-16","label":"scikit-learn: Linear Models"},{"type":"note","id":7,"label":"Linear Regression"}],"action":{"type":"open_url","target":"https://scikit-learn.org/stable/modules/linear_model.html"}}]}
+HTTP 200
+```
+
+The body is `{"recommendations": [...]}` with at most two cards, built on request from the caller's saved rows and `shared/fixtures/resources.json`. Nothing is saved. `type` is `study` (action `open_task`, target is a task id) or `discovery` (action `open_url`, target is a catalog URL). Every `evidence` item (`task`, `note`, `interest`, `resource`) names a saved row or a catalog entry. Ids and wording depend on what is saved; this example is `dev-user-1` after `python -m app.seed` and `load_notes`. A user with no tasks or interests gets `{"recommendations":[]}`. A bad catalog is a 503 (see the error table).
+
+### POST /notes/import
+
+Save one Markdown file as a note for the caller. Multipart form field `file`, a `.md` or `.markdown` file of at most 1,000,000 bytes. The title is the first heading, or the file name without its extension if there is none. `source_type` is `markdown` and `source_path` is the original file name with any directory part dropped (both `/` and `\\`) and control characters removed. A file in the shared note layout (`# Title`, then a line with only the note id) loses the heading and the id line from `content`; plain Markdown needs no id and keeps its heading in `content`. Plain Markdown whose second line is only digits (for example a year) is read as the shared layout, and that line is dropped.
+
+```bash
+curl -s -w "\nHTTP %{http_code}\n" -F "file=@ml-basics.md;type=text/markdown" http://localhost:8000/notes/import
+```
+
+```text
+{"id":26,"user_id":1,"title":"Gradient Descent","content":"# Gradient Descent\n\nWalk downhill on the loss surface.","source_type":"markdown","source_path":"ml-basics.md","created_at":"2026-12-04T08:02:11.774567Z","updated_at":"2026-12-04T08:02:11.774567Z"}
+HTTP 201
+```
+
+Rejections, each `{"detail": ...}`:
+
+| Status | Detail | When |
+| --- | --- | --- |
+| 415 | `File looks binary, upload a Markdown file` | The file contains a NUL byte, or its name does not end in `.md` or `.markdown` |
+| 413 | `File is larger than 1 MB` | More than 1,000,000 bytes |
+| 422 | `File is empty` | No bytes, or only whitespace, invisible characters (such as a non-breaking space) or byte-order marks |
+| 422 | `File is not UTF-8 text` | The bytes are not valid UTF-8 |
+| 422 | `<file name>: <field>: <message>` (a single string, unlike the list in Invalid input below) | A note over 50,000 characters, a title (first heading) over 200 characters, or a file name over 500 characters |
+
+Notes are capped at 50,000 characters, so a file between about 50 KB and the 1 MB limit is a 422, not a 413. Uploading the same file twice saves two notes. A missing `file` field is also 422. The 1 MB check runs after the server has received the upload, so it limits what is stored, not what is sent; this is a local development API and must not be exposed. Every other route accepts JSON except `POST /notes/import/zip`, the other multipart route. It is registered before `/notes/{id}` so `import` is never read as an id.
+
+### POST /notes/import/zip
+
+Import the Markdown files in a ZIP export (multipart field `file`). Limits: upload 5,000,000 bytes, 20,000,000 bytes once decompressed, 200 entries, path depth 5. Only `.md` and `.markdown` entries become notes (`source_type` `markdown`, `source_path` the path inside the archive); other files, directories and macOS metadata (`__MACOSX/`, `._name`) are skipped. A title the user already has (ignoring case and extra spaces) is skipped, including a repeat inside the same archive. A bad Markdown entry (empty, binary, not UTF-8, over the note limits), an entry whose header says it is over 1,000,000 bytes (refused before it is decompressed), or an unreadable, corrupt or encrypted entry goes in `failed`; the rest still import. The response is always 200 for a readable archive, even when nothing was created.
+
+```text
+{"created":[{"id":27,"title":"Zip Week One","source_path":"course/week1.md"}],"skipped":[{"path":"course/diagram.png","reason":"Not a Markdown file"}],"failed":[{"path":"course/empty.md","reason":"File is empty"}]}
+HTTP 200
+```
+
+The whole archive is refused, and nothing is imported, in these cases, each `{"detail": ...}`:
+
+| Status | Detail | When |
+| --- | --- | --- |
+| 415 | `File is not a ZIP archive` / `ZIP archive is corrupt` | Not a ZIP, damaged, or its entry names cannot be read |
+| 415 | `ZIP entry '<name>' is not allowed (absolute or parent-directory path)` | An absolute path, a drive-letter path such as `C:/x.md`, or `..` (with `/` or `\`) anywhere (a name like `Q: What is a limit.md` is fine) |
+| 415 | `ZIP entry '<name>' is a symlink, which is not allowed` | Any symlink entry |
+| 413 | `File is larger than 5 MB` | The upload is over 5,000,000 bytes |
+| 413 | `ZIP has more than 200 entries` | More than 200 entries, directories included |
+| 413 | `ZIP entry '<path>' is deeper than 5 levels` | A path of more than 5 parts |
+| 413 | `ZIP expands to more than 20 MB` | The declared or actual decompressed size is over 20,000,000 bytes |
+
+Entries are never extracted by name. Each is read into memory against a shared 20 MB budget, and the shared-layout parser briefly writes one entry at a time to a temporary file. The 5 MB check runs after the server has received the upload (see the single-file route).
+
+### GET /graph
+
+The caller's knowledge graph, built from existing rows: nodes are every note, every to-do task and every active interest; an edge joins two nodes that share keywords (the search stopwords apply, and task titles also drop the task filler words such as `problem` and `set`). `weight` is the Jaccard overlap of the two keyword sets (title and body for notes), edges under 0.1 are dropped, and each node keeps at most its 5 strongest edges. Nodes are sorted by `id`, edges by `weight` descending then `source` then `target`. Only the caller's rows appear; a user with none gets `{"nodes":[],"edges":[]}`.
+
+```text
+{"nodes":[{"id":"interest-1","type":"interest","ref_id":1,"label":"python"},{"id":"note-1","type":"note","ref_id":1,"label":"Binary Search"},{"id":"task-1","type":"task","ref_id":1,"label":"Practice binary search in Python"}],"edges":[{"source":"interest-1","target":"task-1","weight":0.333,"terms":["python"]},{"source":"note-1","target":"task-1","weight":0.25,"terms":["binary","search"]}]}
+HTTP 200
+```
+
+The graph is built in memory on each request from an inverted index (only pairs that share a word are compared). It is quick at hundreds of notes (about 0.3 s for 500 dense notes) but grows with the square of heavily overlapping notes (about 2 s for 1,000 and 12 s for 2,000 dense synthetic notes); there is no cap on a user's notes yet.
+
+Because Jaccard divides by all the words in both texts, long notes rarely reach 0.1: on the 25 fixture notes no two notes are linked. A change to the weight rule is proposed in the CONTRACT CHANGE REQUEST in `docs/handoffs/agent-backend.md` (TASK-022).
+
+### GET /discover
+
+Catalog resources ranked for the caller. `limit` is 1 to 100 and defaults to 20. A resource scores 1.0 for each active interest named in its `tags` plus 0.25 for each word shared by its title or description and the caller's note titles; scores are divided by the best score so the top result is `1.0`; resources that score 0 are left out; ties go to the lower resource id. `resource` is the catalog entry as it is in `shared/fixtures/resources.json`. A bad catalog is the same 503 as `POST /recommendations/generate`.
+
+```text
+[{"resource":{"id":"res-02","title":"bisect: Array bisection algorithm","url":"https://docs.python.org/3/library/bisect.html","description":"Standard-library module for binary search on sorted lists, with examples.","content_type":"documentation","estimated_minutes":15,"tags":["python","binary-search","algorithms","sorted-list"]},"matched_interests":["python"],"matched_terms":["binary","search"],"score":1.0}]
+HTTP 200
+```
+
 ### Invalid input (422)
 
 A title that is empty after trimming is rejected. The message names the field. Sending `user_id` or `id` is also a 422.
@@ -297,17 +394,28 @@ HTTP 200
 From `backend/`, with the virtualenv active and `delphi_test` created:
 
 ```bash
-pytest test_main.py tests/test_retrieval.py tests/test_fixture_checks.py test_recommendations_api.py
+pytest
 ```
 
-That rebuilds `delphi_test` from the migration, then checks persistence, completion, deletion, interest deactivation, the second user, search, recommendations from saved rows, the fictional notes, and health. `test_recommendations_api.py` does not use PostgreSQL. Pytest never connects to the `delphi` database.
+A bare `pytest` runs `test_main.py`, `tests/` and `test_recommendations_api.py` (the paths are set in `backend/pytest.ini`). It rebuilds `delphi_test` from the migration, then checks persistence, completion, deletion, interest deactivation, the second user, search, recommendations from saved rows, the catalog validator and its 503, CORS origins, the fictional notes, and health. `test_recommendations_api.py` does not use PostgreSQL. Pytest never connects to the `delphi` database.
 
-`pytest` with no paths also collects `app/services/recommendations/test_engine.py`. That file imports `backend.app` and is run from the repository root, not from `backend/`. `tests/test_import_notes.py` is skipped: `POST /notes/import` is not a registered route.
+The full MVP loop on the `_test` database (create, generate, complete, deactivate, delete, a second user, restart) is one test, also part of the run above:
+
+```bash
+pytest tests/test_live_smoke.py -v
+```
+
+The recommendation engine's unit tests import `backend.app`, so they run from the repository root, not from `backend/`:
+
+```bash
+backend/.venv/bin/python -m unittest backend.app.services.recommendations.test_engine
+```
+
 
 A pass looks like this:
 
 ```text
-55 passed, 1 warning
+266 passed, 1 warning
 ```
 
 The warning says Starlette would prefer the `httpx2` package. The tests use `httpx`, and they still pass.
@@ -395,7 +503,7 @@ Each body is `[]`.
 - Seed: `backend/app/seed.py`
 - `backend/main.py` and `backend/database.py` are the run commands and call those modules
 
-CORS allows only `http://localhost:3000`. Allowed methods include GET, POST, PATCH, and DELETE.
+CORS allows the origins in `CORS_ALLOW_ORIGINS` (default `http://localhost:3000`, read from `backend/.env` or the environment by `app/core/cors.py`). Allowed methods include GET, POST, PATCH, and DELETE. A value that is invalid, such as `*`, stops the API at startup with an error that names the variable.
 
 `X-Dev-User` is a local development header, not login.
 

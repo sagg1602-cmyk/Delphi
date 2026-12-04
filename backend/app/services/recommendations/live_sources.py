@@ -2,14 +2,15 @@
 
 Tests can still pass a fake adapter. The running API uses this one.
 An empty user produces empty lists. This module does not invent rows.
+A missing or malformed catalog raises CatalogError; there is no fallback list.
 """
 
-import json
 from pathlib import Path
 
 from app.repositories.interests import list_active_interests
 from app.repositories.tasks import list_active_tasks
 from app.services.memory.retrieval import build_task_query, retrieve_notes
+from app.services.recommendations.catalog import load_catalog as load_catalog_file
 
 CATALOG_PATH = (
     Path(__file__).resolve().parents[4] / "shared" / "fixtures" / "resources.json"
@@ -41,9 +42,5 @@ class LiveSources:
         ]
 
     def load_catalog(self):
-        if not CATALOG_PATH.is_file():
-            raise FileNotFoundError(f"Catalog file is missing: {CATALOG_PATH}")
-        data = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
-        if not isinstance(data, list):
-            raise ValueError("Catalog file must be a list")
-        return data
+        # Raises CatalogError (named path + problem) when the file is unusable.
+        return load_catalog_file(CATALOG_PATH)
