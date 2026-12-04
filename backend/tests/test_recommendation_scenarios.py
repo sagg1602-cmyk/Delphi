@@ -185,3 +185,50 @@ def test_no_notes_still_gives_study(api):
     assert [card["type"] for card in cards] == ["study"]
     assert evidence(cards[0]) == [("task", task_id)]
     assert cards[0]["action"] == {"type": "open_task", "target": task_id}
+
+
+def test_no_matching_catalog_resource_gives_no_discovery(api):
+    assert "underwater basket weaving" not in CATALOG_TAGS
+    task_id = api.task("Calculus problem set")
+    api.interest("underwater basket weaving")
+
+    cards = api.generate()
+
+    assert of_type(cards, "discovery") == []
+    assert [evidence(card) for card in of_type(cards, "study")] == [[("task", task_id)]]
+
+
+def test_empty_user_gets_empty_list(api):
+    response = api.generate_response()
+    assert response.status_code == 200
+    assert response.json() == {"recommendations": []}
+
+
+def test_two_users_overlapping_keywords_never_share_evidence(api):
+    mine, theirs = api, other_user(api, "b")
+    rows = {}
+    for who in (mine, theirs):
+        rows[who.user] = {
+            ("task", who.task("Calculus problem set")),
+            ("note", who.note("Calculus derivative rules", "Calculus derivatives: power rule, chain rule.")),
+        }
+    assert not rows[mine.user] & rows[theirs.user]
+
+    for who in (mine, theirs):
+        cards = who.generate()
+        assert len(of_type(cards, "study")) == 1
+        cited = all_evidence(of_type(cards, "study"))
+        assert cited == rows[who.user], (who.user, cited)
+        assert not cited & rows[next(u for u in rows if u != who.user)]
+
+
+def test_deleted_note_never_appears_as_evidence(api):
+    api.task("Calculus problem set")
+    note_id = api.note("Calculus derivative rules", "Calculus derivatives: power rule, chain rule.")
+    assert ("note", note_id) in all_evidence(api.generate())  # cited while it exists
+
+    assert api.client.delete(f"/notes/{note_id}", headers=api.headers).status_code == 204
+
+    cards = api.generate()
+    assert of_type(cards, "study")
+    assert ("note", note_id) not in all_evidence(cards)
