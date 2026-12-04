@@ -292,7 +292,7 @@ The body is `{"recommendations": [...]}` with at most two cards, built on reques
 
 ### POST /notes/import
 
-Save one Markdown file as a note for the caller. Multipart form field `file`, a `.md` or `.markdown` file of at most 1,000,000 bytes. The title is the first heading, or the file name without its extension if there is none. `source_type` is `markdown` and `source_path` is the original file name (any directory part is dropped). A file in the shared note layout (`# Title`, then a line with only the note id) loses the id line; plain Markdown needs no id.
+Save one Markdown file as a note for the caller. Multipart form field `file`, a `.md` or `.markdown` file of at most 1,000,000 bytes. The title is the first heading, or the file name without its extension if there is none. `source_type` is `markdown` and `source_path` is the original file name with any directory part dropped (both `/` and `\\`) and control characters removed. A file in the shared note layout (`# Title`, then a line with only the note id) loses the heading and the id line from `content`; plain Markdown needs no id and keeps its heading in `content`. Plain Markdown whose second line is only digits (for example a year) is read as the shared layout, and that line is dropped.
 
 ```bash
 curl -s -w "\nHTTP %{http_code}\n" -F "file=@ml-basics.md;type=text/markdown" http://localhost:8000/notes/import
@@ -309,11 +309,11 @@ Rejections, each `{"detail": ...}`:
 | --- | --- | --- |
 | 415 | `File looks binary, upload a Markdown file` | The file contains a NUL byte, or its name does not end in `.md` or `.markdown` |
 | 413 | `File is larger than 1 MB` | More than 1,000,000 bytes |
-| 422 | `File is empty` | No bytes, only whitespace, or only a byte-order mark |
+| 422 | `File is empty` | No bytes, or only whitespace, invisible characters (such as a non-breaking space) or byte-order marks |
 | 422 | `File is not UTF-8 text` | The bytes are not valid UTF-8 |
-| 422 | (field and message) | A note over the 50,000-character limit, or a title over 200 characters |
+| 422 | `<file name>: <field>: <message>` (a single string, unlike the list in Invalid input below) | A note over 50,000 characters, a title (first heading) over 200 characters, or a file name over 500 characters |
 
-A missing `file` field is also 422. Every other route accepts JSON; this is the only multipart route. It is registered before `/notes/{id}` so `import` is never read as an id.
+Notes are capped at 50,000 characters, so a file between about 50 KB and the 1 MB limit is a 422, not a 413. Uploading the same file twice saves two notes. A missing `file` field is also 422. The 1 MB check runs after the server has received the upload, so it limits what is stored, not what is sent; this is a local development API and must not be exposed. Every other route accepts JSON; this is the only multipart route. It is registered before `/notes/{id}` so `import` is never read as an id.
 
 ### Invalid input (422)
 
@@ -370,7 +370,7 @@ backend/.venv/bin/python -m unittest backend.app.services.recommendations.test_e
 A pass looks like this:
 
 ```text
-170 passed, 1 warning
+209 passed, 1 warning
 ```
 
 The warning says Starlette would prefer the `httpx2` package. The tests use `httpx`, and they still pass.
