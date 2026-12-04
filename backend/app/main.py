@@ -10,6 +10,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 
 from app.api.discover import router as discover_router
+from app.api.discover_feed import router as discover_feed_router
 from app.api.graph import router as graph_router
 from app.api.health import router as health_router
 from app.api.interests import router as interests_router
@@ -71,6 +72,7 @@ def create_app(
     app.include_router(interests_router)
     app.include_router(recommendations_router)
     app.include_router(graph_router)
+    app.include_router(discover_feed_router)
     app.include_router(discover_router)
     return app
 
