@@ -2,15 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { House, FileText, Share2, Compass, SquareCheck, Landmark } from "lucide-react";
+import { House, FileText, Share2, Compass, SquareCheck, Sparkles, Landmark, type LucideIcon } from "lucide-react";
 import ApiStatus from "@/components/ApiStatus";
 
-const navItems = [
+const navItems: { href: string; label: string; icon: LucideIcon; ariaLabel?: string }[] = [
   { href: "/", label: "Home", icon: House },
   { href: "/notes", label: "My Notes", icon: FileText },
   { href: "/map", label: "Knowledge Map", icon: Share2 },
   { href: "/discover", label: "Discover", icon: Compass },
   { href: "/tasks", label: "Tasks", icon: SquareCheck },
+  { href: "/interests", label: "Interests", icon: Sparkles, ariaLabel: "Interests" },
 ];
 
 const vaults = [
@@ -29,13 +30,14 @@ export default function Sidebar() {
       <Landmark className="h-8 w-8 text-stone-800" />
 
       <nav className="mt-10 flex flex-col gap-2">
-        {navItems.map(({ href, label, icon: Icon }) => {
+        {navItems.map(({ href, label, icon: Icon, ariaLabel }) => {
           const active = pathname === href;
           return (
             <Link
               key={href}
               href={href}
               title={label}
+              aria-label={ariaLabel}
               className={`flex h-11 w-11 items-center justify-center rounded-xl transition ${
                 active
                   ? "bg-delphi-light text-delphi"
