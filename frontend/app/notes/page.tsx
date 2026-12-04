@@ -73,6 +73,9 @@ export default function NotesPage() {
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [deleteError, setDeleteError] = useState<{ id: number; message: string } | null>(null);
+  // Notes the server has confirmed deleted. The list reload keeps showing stale data until it lands,
+  // so without this a deleted card would flash back as an idle "Delete" button.
+  const [removedIds, setRemovedIds] = useState<Set<number>>(new Set());
   const focusDeleteButtonOf = useRef<number | null>(null);
 
   // The highlight fades after a few seconds (it also clears when focus leaves the card)
@@ -116,18 +119,21 @@ export default function NotesPage() {
     setDeleteError(null);
     try {
       await api.deleteNote(note.id); // DELETE /notes/{id} answers 204 with no body
+      setRemovedIds((ids) => new Set(ids).add(note.id));
       setConfirmingId(null);
       notes.reload();
     } catch (err) {
-      // The note stays on screen and the reason is shown on its card, so a failure never looks like a delete.
-      setDeleteError({
-        id: note.id,
-        message: err instanceof ApiError ? err.message : "Couldn't delete the note.",
-      });
       if (err instanceof ApiError && err.status === 404) {
-        // Already gone on the server: refresh so the list tells the truth
+        // Already gone on the server (deleted somewhere else): the card just goes away, and the list refreshes
+        setRemovedIds((ids) => new Set(ids).add(note.id));
         setConfirmingId(null);
         notes.reload();
+      } else {
+        // The note stays on screen and the reason is shown on its card, so a failure never looks like a delete.
+        setDeleteError({
+          id: note.id,
+          message: err instanceof ApiError ? err.message : "Couldn't delete the note. Try again.",
+        });
       }
     } finally {
       setDeletingId(null);
@@ -140,6 +146,8 @@ export default function NotesPage() {
   const clearHighlightOnBlur = (id: number) => (event: FocusEvent<HTMLElement>) => {
     if (highlightId === id && !event.currentTarget.contains(event.relatedTarget)) setHighlightId(null);
   };
+
+  const visibleNotes = notes.data?.filter((n) => !removedIds.has(n.id));
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -192,12 +200,12 @@ export default function NotesPage() {
       {notes.status === "loading" && !notes.data && <LoadingRow label="Loading notes…" />}
       {notes.status === "error" && <ErrorBanner message={notes.error.message} onRetry={notes.reload} />}
 
-      {notes.data && notes.data.length === 0 && (
+      {visibleNotes && visibleNotes.length === 0 && (
         <p className="text-sm text-stone-500">No notes yet. Your first one goes above.</p>
       )}
 
       <div className="grid gap-4 sm:grid-cols-2">
-        {notes.data?.map((note) => {
+        {visibleNotes?.map((note) => {
           const confirming = confirmingId === note.id;
           const deleting = deletingId === note.id;
           return (
@@ -220,9 +228,9 @@ export default function NotesPage() {
                     <button
                       type="button"
                       onClick={() => handleDelete(note)}
-                      disabled={deletingId !== null}
-                      aria-label={`Confirm delete note: ${note.title}`}
-                      className="rounded-lg bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                      aria-disabled={deletingId !== null}
+                      aria-label={`${deleting ? "Deleting" : "Confirm delete"} note: ${note.title}`}
+                      className="whitespace-nowrap rounded-lg bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-700 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                     >
                       {deleting ? "Deleting…" : "Confirm delete"}
                     </button>
@@ -236,7 +244,7 @@ export default function NotesPage() {
                       }}
                       disabled={deleting}
                       aria-label={`Cancel deleting note: ${note.title}`}
-                      className="rounded-lg border border-stone-200 px-3 py-1 text-xs font-medium text-stone-600 hover:bg-stone-50 disabled:opacity-50"
+                      className="whitespace-nowrap rounded-lg border border-stone-200 px-3 py-1 text-xs font-medium text-stone-600 hover:bg-stone-50 disabled:opacity-50"
                     >
                       Cancel
                     </button>
@@ -251,7 +259,7 @@ export default function NotesPage() {
                     }}
                     disabled={deletingId !== null}
                     aria-label={`Delete note: ${note.title}`}
-                    className="rounded-lg px-2 py-1 text-xs font-medium text-stone-500 hover:bg-stone-100 hover:text-red-700 disabled:opacity-50"
+                    className="whitespace-nowrap rounded-lg px-2 py-1 text-xs font-medium text-stone-500 hover:bg-stone-100 hover:text-red-700 disabled:opacity-50"
                   >
                     Delete
                   </button>
