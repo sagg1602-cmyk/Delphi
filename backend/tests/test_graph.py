@@ -200,3 +200,51 @@ def test_api_two_calls_are_equal(api):
         client.post("/notes", json={"title": f"Search topic {n}", "content": "binary search sorted list"})
     client.post("/tasks", json={"title": "binary search", "due_date": due()})
     assert client.get("/graph").json() == client.get("/graph").json()
+
+
+# ---- the optimised builder must equal the plain all-pairs version ----
+
+
+def brute_force_graph(notes, tasks, interests):
+    """The original all-pairs algorithm, kept as a reference for the inverted-index builder."""
+    from app.services.graph import _node
+    from app.services.memory.retrieval import TASK_FILLER_WORDS, query_words
+
+    nodes = [_node("note", r["id"], r["title"], set(query_words(f"{r['title']} {r.get('content') or ''}"))) for r in notes]
+    nodes += [_node("task", r["id"], r["title"], set(query_words(r["title"])) - TASK_FILLER_WORDS) for r in tasks]
+    nodes += [_node("interest", r["id"], r["name"], set(query_words(r["name"]))) for r in interests]
+    nodes.sort(key=lambda n: n["id"])
+    candidates = []
+    for i, a in enumerate(nodes):
+        for b in nodes[i + 1:]:
+            shared = a["_words"] & b["_words"]
+            if not shared:
+                continue
+            raw = len(shared) / len(a["_words"] | b["_words"])
+            if raw + 1e-9 < MIN_WEIGHT:
+                continue
+            candidates.append({"source": a["id"], "target": b["id"], "weight": round(raw, 3), "terms": sorted(shared)})
+    candidates.sort(key=lambda e: (-e["weight"], e["source"], e["target"]))
+    degree, edges = {}, []
+    for e in candidates:
+        if degree.get(e["source"], 0) < MAX_EDGES_PER_NODE and degree.get(e["target"], 0) < MAX_EDGES_PER_NODE:
+            edges.append(e)
+            degree[e["source"]] = degree.get(e["source"], 0) + 1
+            degree[e["target"]] = degree.get(e["target"], 0) + 1
+    return {"nodes": [{k: v for k, v in n.items() if k != "_words"} for n in nodes], "edges": edges}
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_the_fast_builder_matches_the_all_pairs_reference(seed):
+    rng = random.Random(seed)
+    vocab = [f"w{i}" for i in range(40)]
+
+    def text(n):
+        return " ".join(rng.choice(vocab) for _ in range(n))
+
+    notes = [note(i, text(3), text(rng.randint(5, 30))) for i in range(1, rng.randint(10, 40))]
+    tasks = [task(i, text(4)) for i in range(1, rng.randint(2, 8))]
+    interests = [interest(i, rng.choice(vocab)) for i in range(1, rng.randint(2, 5))]
+    fast = build_graph(notes, tasks, interests)
+    assert fast == brute_force_graph(notes, tasks, interests)
+    assert fast["edges"], "the random data should produce some edges"

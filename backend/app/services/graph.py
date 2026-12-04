@@ -28,21 +28,30 @@ def build_graph(notes: list[dict], tasks: list[dict], interests: list[dict]) -> 
         nodes.append(_node("interest", row["id"], row["name"], set(query_words(row["name"]))))
     nodes.sort(key=lambda node: node["id"])
 
+    # An inverted index (word -> nodes) so only pairs that share a word are ever compared,
+    # instead of every pair of nodes.
+    by_word: dict[str, list[int]] = {}
+    for index, node in enumerate(nodes):
+        for word in node["_words"]:
+            by_word.setdefault(word, []).append(index)
+    shared_count: dict[tuple[int, int], int] = {}
+    for members in by_word.values():  # members are in ascending node order
+        for a, first in enumerate(members):
+            for second in members[a + 1:]:
+                shared_count[(first, second)] = shared_count.get((first, second), 0) + 1
+
     candidates = []
-    for i, first in enumerate(nodes):
-        for second in nodes[i + 1:]:
-            shared = first["_words"] & second["_words"]
-            if not shared:
-                continue
-            raw = len(shared) / len(first["_words"] | second["_words"])
-            if raw + 1e-9 < MIN_WEIGHT:
-                continue
-            candidates.append({
-                "source": first["id"],
-                "target": second["id"],
-                "weight": round(raw, 3),
-                "terms": sorted(shared),
-            })
+    for (i, j), count in shared_count.items():
+        first, second = nodes[i], nodes[j]
+        raw = count / (len(first["_words"]) + len(second["_words"]) - count)  # Jaccard
+        if raw + 1e-9 < MIN_WEIGHT:
+            continue
+        candidates.append({
+            "source": first["id"],
+            "target": second["id"],
+            "weight": round(raw, 3),
+            "terms": sorted(first["_words"] & second["_words"]),
+        })
     candidates.sort(key=lambda edge: (-edge["weight"], edge["source"], edge["target"]))
 
     degree: dict[str, int] = {}
