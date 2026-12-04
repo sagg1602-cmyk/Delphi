@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { useSearchParams } from "next/navigation";
 import { Plus, Clock, CalendarDays } from "lucide-react";
 import { api, ApiError } from "@/lib/api-client";
 import { useApiData } from "@/lib/use-api-data";
@@ -33,8 +34,57 @@ function byDueDate(a: Task, b: Task) {
   return a.due_date.localeCompare(b.due_date);
 }
 
+// Handles /tasks?task=<id>, the link on a Today card. Once the tasks have loaded it scrolls to
+// that row (id="task-<id>"), focuses it and asks the page to highlight it, or reports that the
+// task is gone. It runs once per ?task= value, so reloading the list afterwards (for example
+// after completing a task) does not pull focus back. It is its own component because
+// useSearchParams needs a Suspense boundary in a prerendered page.
+function DeepLinkFocus({
+  tasks,
+  setHighlightId,
+  setMissing,
+}: {
+  tasks: Task[] | undefined;
+  setHighlightId: (id: number | null) => void;
+  setMissing: (missing: boolean) => void;
+}) {
+  const wanted = useSearchParams().get("task");
+  const handled = useRef<string | null>(null);
+
+  useEffect(() => {
+    // Wait for the list. If loading failed, the page already shows an error banner.
+    if (!wanted || !tasks || handled.current === wanted) return;
+    handled.current = wanted;
+
+    const task = tasks.find((t) => String(t.id) === wanted);
+    const row = task ? document.getElementById(`task-${task.id}`) : null;
+    if (!task || !row) {
+      setHighlightId(null);
+      setMissing(true);
+      return;
+    }
+    setMissing(false);
+    row.scrollIntoView({ block: "center" });
+    row.focus({ preventScroll: true });
+    setHighlightId(task.id);
+  }, [wanted, tasks, setHighlightId, setMissing]);
+
+  return null;
+}
+
 export default function TasksPage() {
   const tasks = useApiData(api.listTasks);
+
+  // Deep link from a Today card (?task=<id>)
+  const [highlightId, setHighlightId] = useState<number | null>(null);
+  const [missing, setMissing] = useState(false);
+
+  // The highlight fades after a few seconds (it also clears when focus leaves the row)
+  useEffect(() => {
+    if (highlightId === null) return;
+    const timer = setTimeout(() => setHighlightId(null), 3000);
+    return () => clearTimeout(timer);
+  }, [highlightId]);
 
   // Form fields
   const [title, setTitle] = useState("");
@@ -90,12 +140,29 @@ export default function TasksPage() {
   const todo = all.filter((t) => t.status !== "done").sort(byDueDate);
   const done = all.filter((t) => t.status === "done");
 
+  // Ring on the row a Today card pointed at. The offset keeps it clear of the text without moving the layout.
+  const highlightClass = (id: number) =>
+    highlightId === id ? "rounded-lg ring-2 ring-delphi ring-offset-4 ring-offset-white" : "";
+  const clearHighlightOnBlur = (id: number) => (event: React.FocusEvent<HTMLLIElement>) => {
+    if (highlightId === id && !event.currentTarget.contains(event.relatedTarget)) setHighlightId(null);
+  };
+
   return (
     <div className="mx-auto max-w-3xl space-y-6">
+      <Suspense fallback={null}>
+        <DeepLinkFocus tasks={tasks.data} setHighlightId={setHighlightId} setMissing={setMissing} />
+      </Suspense>
+
       <header>
         <h1 className="text-3xl font-semibold tracking-tight text-stone-900">Tasks</h1>
         <p className="mt-1 text-stone-500">What&apos;s on your plate. Delphi uses due dates to plan your Today.</p>
       </header>
+
+      {missing && (
+        <p role="status" className="text-sm text-stone-600">
+          That task isn&apos;t in your list anymore.
+        </p>
+      )}
 
       {/* Add a task */}
       <form onSubmit={handleAdd} className="rounded-2xl border border-stone-200 bg-white p-5">
@@ -161,7 +228,13 @@ export default function TasksPage() {
             const due = dueLabel(task.due_date);
             const busy = completingId === task.id;
             return (
-              <li key={task.id} className={`flex items-center gap-3 py-3 ${busy ? "opacity-50" : ""}`}>
+              <li
+                key={task.id}
+                id={`task-${task.id}`}
+                tabIndex={-1}
+                onBlur={clearHighlightOnBlur(task.id)}
+                className={`flex items-center gap-3 py-3 outline-none ${busy ? "opacity-50" : ""} ${highlightClass(task.id)}`}
+              >
                 <input
                   type="checkbox"
                   checked={busy}
@@ -196,7 +269,13 @@ export default function TasksPage() {
           <h2 className="font-semibold text-stone-500">Done ({done.length})</h2>
           <ul className="mt-2 space-y-2">
             {done.map((task) => (
-              <li key={task.id} className="text-sm text-stone-400 line-through">
+              <li
+                key={task.id}
+                id={`task-${task.id}`}
+                tabIndex={-1}
+                onBlur={clearHighlightOnBlur(task.id)}
+                className={`text-sm text-stone-400 line-through outline-none ${highlightClass(task.id)}`}
+              >
                 {task.title}
               </li>
             ))}
