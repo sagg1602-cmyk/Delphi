@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.api.deps import get_current_user_id
 from app.schemas.recommendations import GenerateRecommendationsResponse
+from app.services.recommendations.catalog import CatalogError
 from app.services.recommendations.context import build_user_context
 from app.services.recommendations.engine import generate_recommendations
 
@@ -29,12 +30,18 @@ def get_recommendation_context(
             detail="Recommendation data sources are not configured.",
         )
 
-    with request.app.state.engine.connect() as db:
-        return build_user_context(
-            db,
-            user_id,
-            sources=sources,
-        )
+    try:
+        with request.app.state.engine.connect() as db:
+            return build_user_context(
+                db,
+                user_id,
+                sources=sources,
+            )
+    except CatalogError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Recommendation catalog unavailable: {exc}",
+        ) from exc
 
 
 @router.post(

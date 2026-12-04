@@ -117,3 +117,47 @@ def test_long_problem_list_is_truncated(tmp_path):
     assert "more" in str(exc.value)
     assert str(exc.value).count("url") <= 8
 
+
+def _seed_and_generate(monkeypatch, catalog_path: Path | None):
+    url = require_test_database_url()
+    truncate_user_data(url)
+    if catalog_path is not None:
+        monkeypatch.setattr(live_sources, "CATALOG_PATH", catalog_path)
+    engine = make_engine(url)
+    try:
+        with TestClient(create_app(engine)) as client:
+            assert client.post("/interests", json={"name": "python"}).status_code == 201
+            task = client.post(
+                "/tasks",
+                json={
+                    "title": "Practice binary search in Python",
+                    "due_date": (date.today() + timedelta(days=2)).isoformat(),
+                    "status": "todo",
+                },
+            )
+            assert task.status_code == 201
+            return client.post("/recommendations/generate")
+    finally:
+        engine.dispose()
+
+
+def test_generate_503_when_catalog_missing(migrated_database, monkeypatch, tmp_path):
+    missing = tmp_path / "missing.json"
+    response = _seed_and_generate(monkeypatch, missing)
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail.startswith("Recommendation catalog unavailable:")
+    assert str(missing) in detail
+    assert "not found" in detail
+
+
+def test_generate_503_when_catalog_malformed(migrated_database, monkeypatch, tmp_path):
+    response = _seed_and_generate(monkeypatch, _write(tmp_path, {"a": 1}))
+    assert response.status_code == 503
+    assert "must be a JSON list" in response.json()["detail"]
+
+
+def test_generate_200_with_repo_catalog(migrated_database, monkeypatch):
+    response = _seed_and_generate(monkeypatch, None)
+    assert response.status_code == 200, response.text
+    assert response.json()["recommendations"]
