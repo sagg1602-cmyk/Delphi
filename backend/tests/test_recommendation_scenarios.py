@@ -232,3 +232,63 @@ def test_deleted_note_never_appears_as_evidence(api):
     cards = api.generate()
     assert of_type(cards, "study")
     assert ("note", note_id) not in all_evidence(cards)
+
+
+def _seed_for_catalog_load(api: Api) -> None:
+    api.task("Calculus problem set")
+    api.interest("python")  # the catalog is only read for a user with an active interest
+
+
+def test_missing_catalog_is_actionable_503(api, monkeypatch, tmp_path):
+    missing = tmp_path / "resources.json"
+    monkeypatch.setattr(live_sources, "CATALOG_PATH", missing)
+    _seed_for_catalog_load(api)
+
+    response = api.generate_response()
+
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail.startswith("Recommendation catalog unavailable:")
+    assert str(missing) in detail and "not found" in detail
+
+
+@pytest.mark.parametrize(
+    "content, fragment",
+    [('{"not": "a list"}', "must be a JSON list"), ("[\n {", "invalid JSON")],
+    ids=["not-a-list", "invalid-json"],
+)
+def test_malformed_catalog_is_actionable_503(api, monkeypatch, tmp_path, content, fragment):
+    bad = tmp_path / "resources.json"
+    bad.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(live_sources, "CATALOG_PATH", bad)
+    _seed_for_catalog_load(api)
+
+    response = api.generate_response()
+
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail.startswith("Recommendation catalog unavailable:")
+    assert str(bad) in detail and fragment in detail
+
+
+def test_at_most_one_card_per_type(api):
+    task_ids = [api.task(f"Scenario task {n}", days=n + 1) for n in range(3)]
+    interest_ids = [api.interest(tag) for tag in CATALOG_TAGS[:3]]
+
+    cards = api.generate()
+
+    assert len(of_type(cards, "study")) == 1 and len(of_type(cards, "discovery")) == 1
+    assert len(cards) == 2
+    # the earliest due date wins the study card
+    assert of_type(cards, "study")[0]["action"]["target"] == task_ids[0]
+    assert set(interest_ids) >= {value for kind, value in all_evidence(cards) if kind == "interest"}
+
+
+def test_overdue_task_still_gets_study(api):
+    task_id = api.task("Calculus problem set", days=-1)
+
+    cards = api.generate()
+
+    study = of_type(cards, "study")
+    assert [card["action"]["target"] for card in study] == [task_id]
+    assert "overdue by 1 day" in study[0]["reason"]
