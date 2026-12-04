@@ -17,6 +17,7 @@ from app.api.recommendations import router as recommendations_router
 from app.api.tasks import router as tasks_router
 from app.core.cors import cors_origins_from_env
 from app.core.database import database_url, make_engine
+from app.services.imports.notes_import import router as notes_import_router
 from app.services.recommendations.live_sources import LiveSources
 
 
@@ -62,6 +63,7 @@ def create_app(
     app.state.recommendation_sources = LiveSources()
     app.include_router(health_router)
     app.include_router(memory_router)  # before notes, so /notes/search isn't read as /notes/{id}
+    app.include_router(notes_import_router)  # before notes, so /notes/import isn't read as /notes/{id}
     app.include_router(notes_router)
     app.include_router(tasks_router)
     app.include_router(interests_router)
