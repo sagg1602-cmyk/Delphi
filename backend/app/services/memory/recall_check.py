@@ -103,6 +103,8 @@ def run_fixture_check(db, user_id, notes_dir):
     notes, errors = load_folder(Path(notes_dir))
     if errors:
         raise RuntimeError(f"Some fixture notes failed to load: {errors}")
+    if not notes:
+        raise RuntimeError(f"no notes found in {notes_dir}: pass a folder of note_*.md files")
     ensure_user(db, user_id, "retrieval-recall-check", "recall check")
     file_to_db = {}
     for note in notes:

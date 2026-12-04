@@ -56,6 +56,36 @@ def test_general_search_keeps_filler_words():
     assert query_words("problem set practice") == ["problem", "set", "practice"]
 
 
+def _generate_for(external_id, note_title, note_content, task_title="Calculus problem set"):
+    engine = make_engine(require_test_database_url())
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO users (external_id, name) VALUES (:e, 'Scenario') ON CONFLICT (external_id) DO NOTHING"),
+                {"e": external_id},
+            )
+        headers = {"X-Dev-User": external_id}
+        with TestClient(create_app(engine)) as client:
+            due = (date.today() + timedelta(days=2)).isoformat()
+            task = client.post("/tasks", headers=headers, json={"title": task_title, "due_date": due})
+            note = client.post("/notes", headers=headers, json={"title": note_title, "content": note_content})
+            assert task.status_code == 201 and note.status_code == 201
+            response = client.post("/recommendations/generate", headers=headers)
+        assert response.status_code == 200, response.text
+        study = [c for c in response.json()["recommendations"] if c["type"] == "study"]
+        assert len(study) == 1
+        return [item["type"] for item in study[0]["evidence"]]
+    finally:
+        engine.dispose()
+
+
+def test_live_matching_note_is_cited_positive_control(migrated_database):
+    # Same task, but the note is about calculus: it must still be cited, so the next test
+    # cannot pass just because note evidence stopped working.
+    kinds = _generate_for("scn-task-query-control", "Calculus derivative rules", "Calculus derivatives: power rule.")
+    assert kinds == ["task", "note"]
+
+
 def test_live_unrelated_note_not_cited(migrated_database):
     engine = make_engine(require_test_database_url())
     external_id = "scn-task-query-filler"

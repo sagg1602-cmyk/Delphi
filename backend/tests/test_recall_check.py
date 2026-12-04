@@ -66,3 +66,14 @@ def test_a_database_not_ending_in_test_is_refused(monkeypatch):
     monkeypatch.setenv("TEST_DATABASE_URL", "postgresql+psycopg://u:p@localhost:5432/delphi")
     with pytest.raises(RuntimeError, match="_test"):
         database_url_guard()
+
+
+def test_a_fixtures_dir_with_no_notes_is_an_error_not_a_low_score(tmp_path):
+    # Raised before any database use, so no connection is needed.
+    with pytest.raises(RuntimeError, match="no notes"):
+        recall_check.run_fixture_check(None, 1, tmp_path)
+
+
+def test_a_missing_fixtures_dir_is_an_error(tmp_path):
+    with pytest.raises(RuntimeError, match="no notes"):
+        recall_check.run_fixture_check(None, 1, tmp_path / "does-not-exist")
