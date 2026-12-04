@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { Search, Bell } from "lucide-react";
+import DevUserSwitch from "@/components/DevUserSwitch";
 
 const userName = "Miya"; // Replace with the signed-in user once auth exists
 
@@ -30,6 +31,7 @@ export default function TopBar() {
           <span className="flex-1">Search notes, topics, or ask Delphi…</span>
           <kbd className="rounded border border-stone-200 px-1.5 text-xs">⌘K</kbd>
         </div>
+        <DevUserSwitch />
         <Bell className="h-5 w-5 text-stone-500" />
         <div className="flex h-10 w-10 items-center justify-center rounded-full bg-delphi text-sm font-semibold text-white">
           M
