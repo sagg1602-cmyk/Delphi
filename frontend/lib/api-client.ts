@@ -11,6 +11,7 @@ import type {
   InterestCreate,
   InterestUpdate,
   Note,
+  DiscoverFeed,
   NoteCreate,
   NoteSearchResult,
   RawRecommendation,
@@ -170,6 +171,10 @@ export const api = {
   createInterest: (interest: InterestCreate) => request<Interest>("/interests", { method: "POST", body: interest }),
   updateInterest: (id: number, changes: InterestUpdate) =>
     request<Interest>(`/interests/${id}`, { method: "PATCH", body: changes }),
+
+  // Discover: live news, videos, learning and research for an interest or "a + b" topic
+  getDiscoverFeed: (topic?: string) =>
+    request<DiscoverFeed>(topic ? `/discover/feed?topic=${encodeURIComponent(topic)}` : "/discover/feed"),
 
   // Recommendations: live endpoint, or the sample fixture in fixture mode
   generateRecommendations: async (): Promise<Recommendation[]> => {
