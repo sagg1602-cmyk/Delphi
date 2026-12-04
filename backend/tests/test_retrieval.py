@@ -100,7 +100,7 @@ def test_build_task_query():
         "Draft research introduction",
         [{"name": "cognition", "active": True}, {"name": "chess", "active": False}],
     )
-    assert query == "draft research introduction cognition"
+    assert query == "research introduction cognition"  # "draft" is a task filler word (TASK-012)
 
 
 def test_search_route(engine):

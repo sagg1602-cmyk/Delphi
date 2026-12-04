@@ -42,6 +42,14 @@ SEARCH_SQL = text(
 )
 
 
+# Words that describe the kind of task, not its topic. Dropped from task titles only (see
+# build_task_query); general note search keeps them.
+TASK_FILLER_WORDS = frozenset({
+    "problem", "problems", "set", "sets", "practice", "review", "finish", "work",
+    "homework", "assignment", "task", "due", "draft", "prepare", "start",
+})
+
+
 def query_words(query):
     words = re.findall(r"[a-z0-9]+", query.lower())
     return list(dict.fromkeys(w for w in words if w not in STOPWORDS))
@@ -96,7 +104,9 @@ def build_task_query(task_title, interests=()):
     build_task_query("Draft research introduction",
                      [{"name": "cognition", "active": True},
                       {"name": "chess", "active": False}])
-    -> "draft research introduction cognition"
+    -> "research introduction cognition"      ("draft" is a task filler word)
+
+    Words in TASK_FILLER_WORDS are dropped from the task title only. Interests are kept as given.
     """
     names = []
     for interest in interests:
@@ -104,4 +114,8 @@ def build_task_query(task_title, interests=()):
             names.append(interest)
         elif interest.get("active", True):
             names.append(interest.get("name", ""))
-    return " ".join(query_words(" ".join([task_title or ""] + names)))
+    title_words = [
+        word for word in re.findall(r"[a-z0-9]+", (task_title or "").lower())
+        if word not in TASK_FILLER_WORDS
+    ]
+    return " ".join(query_words(" ".join(title_words + names)))
