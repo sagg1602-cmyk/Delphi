@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type FocusEvent, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { Plus, Clock, CalendarDays } from "lucide-react";
 import { api, ApiError } from "@/lib/api-client";
@@ -150,7 +150,7 @@ export default function TasksPage() {
   // Ring on the row a Today card pointed at. The offset keeps it clear of the text without moving the layout.
   const highlightClass = (id: number) =>
     highlightId === id ? "rounded-lg ring-2 ring-delphi ring-offset-4 ring-offset-white" : "";
-  const clearHighlightOnBlur = (id: number) => (event: React.FocusEvent<HTMLLIElement>) => {
+  const clearHighlightOnBlur = (id: number) => (event: FocusEvent<HTMLLIElement>) => {
     if (highlightId === id && !event.currentTarget.contains(event.relatedTarget)) setHighlightId(null);
   };
 
