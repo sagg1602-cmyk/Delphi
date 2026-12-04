@@ -56,6 +56,22 @@ def _as_text(raw: bytes) -> str | None:
         return None
 
 
+def check_markdown_bytes(raw: bytes) -> None:
+    """Raise HTTPException for bytes that cannot be a Markdown note, in the contract's order:
+    empty (422), binary (415), not UTF-8 (422), then empty once invisible characters are
+    ignored (422). Shared by the single-file route and the ZIP import."""
+    if not raw.replace(b"\xef\xbb\xbf", b"", 1).strip():
+        raise HTTPException(status_code=422, detail="File is empty")
+    if b"\x00" in raw:
+        raise HTTPException(status_code=415, detail=BINARY_DETAIL)
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=422, detail="File is not UTF-8 text") from None
+    if not text.replace("\ufeff", "").strip():  # Unicode whitespace: NBSP, U+2028, extra BOMs
+        raise HTTPException(status_code=422, detail="File is empty")
+
+
 def parse_markdown(raw: bytes, filename: str) -> tuple[str, str]:
     """Return (title, content) for an uploaded Markdown file.
 
@@ -83,6 +99,22 @@ def parse_markdown(raw: bytes, filename: str) -> tuple[str, str]:
             return Path(filename).stem, text.strip()
 
 
+def build_note(raw: bytes, filename: str, source_path: str) -> NoteCreate:
+    """Validate an uploaded Markdown file and return the note to save.
+
+    `filename` names the file for the title fallback; `source_path` is stored (the file name
+    for a single upload, the archive path for a ZIP entry). Raises HTTPException (422 or 415).
+    """
+    check_markdown_bytes(raw)
+    title, content = parse_markdown(raw, filename)
+    fields = {"title": title, "content": content, "source_type": "markdown", "source_path": source_path}
+    try:
+        return NoteCreate(**fields)
+    except ValidationError as exc:  # e.g. a heading over 200 characters
+        problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+        raise HTTPException(status_code=422, detail=f"{source_path}: {problems}") from exc
+
+
 @router.post("/notes/import", status_code=201, response_model=NoteOut)
 def import_note(
     file: UploadFile = File(...),
@@ -96,30 +128,7 @@ def import_note(
     raw = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="File is larger than 1 MB")
-    if not raw.replace(b"\xef\xbb\xbf", b"", 1).strip():
-        raise HTTPException(status_code=422, detail="File is empty")
-    if b"\x00" in raw:
-        raise HTTPException(status_code=415, detail=BINARY_DETAIL)
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        raise HTTPException(status_code=422, detail="File is not UTF-8 text") from None
-    if not text.replace("\ufeff", "").strip():  # Unicode whitespace: NBSP, U+2028, extra BOMs
-        raise HTTPException(status_code=422, detail="File is empty")
-
-    title, content = parse_markdown(raw, filename)
-
-    fields = {
-        "title": title,
-        "content": content,
-        "source_type": "markdown",
-        "source_path": filename,
-    }
-    try:
-        body = NoteCreate(**fields)
-    except ValidationError as exc:  # e.g. a heading over 200 characters
-        problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
-        raise HTTPException(status_code=422, detail=f"{filename}: {problems}") from exc
+    body = build_note(raw, filename, filename)
 
     return create_note(
         db,
