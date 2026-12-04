@@ -49,9 +49,9 @@ def parse_note(path: Path) -> dict:
 def read_file_id(path: Path) -> str:
     """The fixture's own note number (line 2), or "?" when the file has none."""
     lines = path.read_text(encoding="utf-8").splitlines()
-    if len(lines) > 1 and lines[1].strip().isdigit():
-        return lines[1].strip()
-    return "?"
+    value = lines[1].strip() if len(lines) > 1 else ""
+    # isdecimal + isascii: '²'.isdigit() is True, but int('²') would crash the mapping sort
+    return value if value.isascii() and value.isdecimal() else "?"
 
 
 @dataclass
@@ -67,7 +67,7 @@ def format_mapping(results: list[LoadResult]) -> list[str]:
     """The "File ID -> database ID" block, one line per note, ordered by file id."""
 
     def order(result: LoadResult):
-        return (0, int(result.file_id)) if result.file_id.isdigit() else (1, 0)
+        return (0, int(result.file_id)) if result.file_id.isascii() and result.file_id.isdecimal() else (1, 0)
 
     lines = ["File ID -> database ID"]
     for result in sorted(results, key=order):
@@ -144,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
             results.append(LoadResult(file_id, note["title"], "created", saved.get("id"), ""))
             created += 1
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode()[:200]
+            body = " ".join(exc.read().decode().split())[:200]  # one line, even for pretty-printed JSON
             print(f"FAILED  {note['title']}: HTTP {exc.code} {body}", file=sys.stderr)
             results.append(LoadResult(file_id, note["title"], "failed", None, f"HTTP {exc.code}: {body}"))
             failed += 1

@@ -119,3 +119,21 @@ def test_dry_run_on_an_empty_user_posts_nothing(capsys, monkeypatch):
     code, out, _ = run(capsys, api, monkeypatch, "--dry-run")
     assert code == 0 and api.notes == []
     assert out.count("would post") == 25
+
+
+def test_a_non_ascii_digit_on_line_two_is_not_a_file_id(tmp_path):
+    path = tmp_path / "note_x.md"
+    path.write_text("# Title\n²\n\nBody.\n", encoding="utf-8")
+    assert read_file_id(path) == "?"  # '²'.isdigit() is True but int('²') would crash the mapping
+
+
+def test_a_multi_line_error_body_stays_on_one_mapping_line(capsys, monkeypatch):
+    class PrettyErrorApi(FakeApi):
+        def __call__(self, method, url, headers, payload=None):
+            if method == "POST" and payload["title"] == "Binary Search":
+                raise urllib.error.HTTPError(url, 422, "bad", {}, io.BytesIO(b'{\n  "detail": "nope"\n}'))
+            return super().__call__(method, url, headers, payload)
+
+    _, out, _ = run(capsys, PrettyErrorApi(), monkeypatch)
+    failed = [line for line in mapping_lines(out) if "failed" in line]
+    assert failed == ['  3 -> failed (HTTP 422: { "detail": "nope" })']

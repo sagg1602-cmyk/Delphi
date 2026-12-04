@@ -61,8 +61,7 @@ def test_duplicate_ids_exit_2_and_name_the_duplicate(tmp_path):
     path = write(tmp_path, [entry(), entry(url="http://127.0.0.1:9/b")])
     done = run("--shape-only", "--file", path)
     assert done.returncode == 2
-    assert "duplicate id" in done.stdout + done.stderr
-    assert "r1" in done.stdout + done.stderr
+    assert "duplicate id 'r1'" in done.stdout + done.stderr
 
 
 def test_missing_file_exits_2_and_names_the_path(tmp_path):
