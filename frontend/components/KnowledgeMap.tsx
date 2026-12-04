@@ -206,6 +206,12 @@ export default function KnowledgeMap({ status, recs, errorMessage, onRefresh, is
 
 /* ---------- One recommendation card on the map ---------- */
 
+// Only an http(s) URL from the backend is ever rendered as a link. Anything else
+// (javascript:, data:, a missing target) renders no link at all.
+function isHttpUrl(target: string) {
+  return /^https?:\/\//i.test(target);
+}
+
 function RecommendationNode({ rec, x, y }: { rec: Recommendation; x: number; y: number }) {
   const [showWhy, setShowWhy] = useState(false);
   const s = typeStyles[rec.type];
@@ -229,10 +235,14 @@ function RecommendationNode({ rec, x, y }: { rec: Recommendation; x: number; y: 
 
           <div className="mt-2 flex items-center justify-between">
             {rec.action.type === "open_task" ? (
-              <Link href="/tasks" className="text-xs font-medium text-delphi hover:underline">
+              // /tasks?task=<id> scrolls to that task and highlights it (see app/tasks/page.tsx)
+              <Link
+                href={`/tasks?task=${encodeURIComponent(String(rec.action.target))}`}
+                className="text-xs font-medium text-delphi hover:underline"
+              >
                 Open task →
               </Link>
-            ) : (
+            ) : isHttpUrl(rec.action.target) ? (
               <a
                 href={rec.action.target}
                 target="_blank"
@@ -241,11 +251,11 @@ function RecommendationNode({ rec, x, y }: { rec: Recommendation; x: number; y: 
               >
                 Open resource ↗
               </a>
-            )}
+            ) : null}
             <button
               onClick={() => setShowWhy((open) => !open)}
               aria-expanded={showWhy}
-              className="flex items-center gap-1 text-xs text-stone-500 hover:text-stone-800"
+              className="ml-auto flex items-center gap-1 text-xs text-stone-500 hover:text-stone-800"
             >
               Why this?
               <ChevronDown className={`h-3.5 w-3.5 transition ${showWhy ? "rotate-180" : ""}`} />
