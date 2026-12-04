@@ -12,6 +12,7 @@ import type {
   InterestUpdate,
   Note,
   NoteCreate,
+  NoteSearchResult,
   RawRecommendation,
   Recommendation,
   Task,
@@ -162,7 +163,7 @@ export const api = {
   listNotes: () => request<Note[]>("/notes"),
   createNote: (note: NoteCreate) => request<Note>("/notes", { method: "POST", body: note }),
   deleteNote: (id: number) => request<void>(`/notes/${id}`, { method: "DELETE" }), // below the cut line
-  searchNotes: (q: string) => request<Note[]>(`/notes/search?q=${encodeURIComponent(q)}`), // below the cut line
+  searchNotes: (q: string) => request<NoteSearchResult[]>(`/notes/search?q=${encodeURIComponent(q)}`),
 
   // Interests (below the cut line)
   listInterests: () => request<Interest[]>("/interests"),
