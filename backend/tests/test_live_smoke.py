@@ -8,14 +8,19 @@ real shared/fixtures/resources.json. No fake sources and no fixtures stand in fo
 Dates are relative to the day it runs.
 
 Database: it reads only TEST_DATABASE_URL, and tests/db_setup.py refuses any database
-whose name does not end in _test. No cleanup is needed: the session fixture rebuilds
-that database, and this test uses its own users (smoke-alex, smoke-empty).
+whose name does not end in _test. It uses its own users (smoke-alex, smoke-empty).
+
+Cleanup: none is done. The test leaves its rows in the _test database, and the session
+fixture rebuilds that database at the start of the next pytest session. So the test is
+not re-runnable inside one session (a second run would get 409 for the duplicate
+interest "python").
 
 Expected failure modes:
-  - PostgreSQL is not running: the first connection raises OperationalError.
-  - The database name does not end in _test: RuntimeError from require_test_database_url.
-  - The catalog is missing or malformed: generate returns 503 and the first generate
-    assertion fails with the catalog message in the response body.
+  - PostgreSQL is not running, or the database name does not end in _test: these fail as
+    pytest setup errors in the migrated_database fixture, before the test body runs.
+  - The catalog file is missing or not valid JSON: the test fails at the start, when it
+    reads the catalog. A catalog that is valid JSON but fails validation shows up as a
+    503 on the first generate call.
 """
 
 import json
@@ -114,17 +119,21 @@ def test_live_mvp_loop(migrated_database: None) -> None:
             assert discovery[0]["action"]["type"] == "open_url"
             assert discovery[0]["action"]["target"] in catalog_urls
             assert ("interest", interest_id) in _evidence(discovery[0])
+            resources = [item for item in discovery[0]["evidence"] if item["type"] == "resource"]
+            assert resources, discovery[0]
+            task_ids = {row["id"] for row in client.get("/tasks", headers=alex).json()}
+            interest_ids = {row["id"] for row in client.get("/interests", headers=alex).json()}
             for kind, evidence_id in _all_evidence(cards):
+                where = f"{kind} evidence {evidence_id!r}"
                 if kind == "resource":
-                    assert evidence_id in catalog_ids
+                    assert evidence_id in catalog_ids, where
                 elif kind == "task":
-                    ids = {row["id"] for row in client.get("/tasks", headers=alex).json()}
-                    assert evidence_id in ids
+                    assert evidence_id in task_ids, where
                 elif kind == "note":
-                    assert client.get(f"/notes/{evidence_id}", headers=alex).status_code == 200
+                    got = client.get(f"/notes/{evidence_id}", headers=alex)
+                    assert got.status_code == 200, where
                 elif kind == "interest":
-                    ids = {row["id"] for row in client.get("/interests", headers=alex).json()}
-                    assert evidence_id in ids
+                    assert evidence_id in interest_ids, where
 
             # 5. Complete the task: it disappears from the suggestions.
             done = client.patch(f"/tasks/{task_id}", headers=alex, json={"status": "done"})
@@ -154,13 +163,17 @@ def test_live_mvp_loop(migrated_database: None) -> None:
             assert second.status_code == 201
             before = _generate(client, "smoke-alex")
             assert ("note", note_id) in _all_evidence(before), before
+            found = client.get("/notes/search", params={"q": "derivative"}, headers=alex)
+            assert found.status_code == 200, found.text
+            assert note_id in {hit["note_id"] for hit in found.json()}
             assert client.delete(f"/notes/{note_id}", headers=alex).status_code == 204
             after = _generate(client, "smoke-alex")
             assert any(card["type"] == "study" for card in after), after
             assert ("note", note_id) not in _all_evidence(after)
             assert client.get(f"/notes/{note_id}", headers=alex).status_code == 404
-            hits = client.get("/notes/search", params={"q": "derivative"}, headers=alex).json()
-            assert note_id not in {hit["note_id"] for hit in hits}
+            gone = client.get("/notes/search", params={"q": "derivative"}, headers=alex)
+            assert gone.status_code == 200, gone.text
+            assert note_id not in {hit["note_id"] for hit in gone.json()}
 
             # 8. Another user is empty and cannot read smoke-alex's rows.
             kept = client.post(
