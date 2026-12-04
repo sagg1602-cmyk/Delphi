@@ -42,7 +42,7 @@ def symlink_entry(name, target="/etc/passwd"):
 @pytest.fixture
 def api(migrated_database, request):
     engine = make_engine(require_test_database_url())
-    external_id = "zip-" + request.node.name.removeprefix("test_")[:40]
+    external_id = "zip-" + request.node.name.removeprefix("test_")  # the full name: no collisions between parametrized cases
     with engine.begin() as conn:
         conn.execute(
             text("INSERT INTO users (external_id, name) VALUES (:e, 'Zip') ON CONFLICT (external_id) DO NOTHING"),
@@ -247,3 +247,69 @@ def test_an_encrypted_entry_fails_individually(api):
 def test_a_missing_file_field_is_a_422(api):
     client, _, _ = api
     assert client.post("/notes/import/zip").status_code == 422
+
+
+# ---- review follow-ups: memory, odd archives, drive letters ----
+
+
+def corrupt_entry(data: bytes, name: str) -> bytes:
+    """Flip one byte inside the compressed body of the named entry."""
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    info = archive.getinfo(name)
+    # local header: 30 bytes + name + extra, then the data
+    body = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+    out = bytearray(data)
+    out[body + 4] ^= 0xFF
+    return bytes(out)
+
+
+def test_an_entry_over_1_mb_fails_alone_without_being_read(api, monkeypatch):
+    client, _, _ = api
+    from app.services.imports import zip_import
+
+    real_read = zip_import.read_entry_capped
+    seen = []
+
+    def spy(archive, info, budget):
+        seen.append(info.filename)
+        return real_read(archive, info, budget)
+
+    monkeypatch.setattr(zip_import, "read_entry_capped", spy)
+    data = make_zip({"ok.md": "# Ok\n\nx", "big.md": b"ab\n" * 400_000})  # 1.2 MB, deflates to a few KB
+    body = post_zip(client, data).json()
+    assert [n["title"] for n in body["created"]] == ["Ok"]
+    assert body["failed"] == [{"path": "big.md", "reason": "Markdown file is larger than 1 MB"}]
+    assert seen == ["ok.md"]  # big.md was refused from its header, never decompressed
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA], ids=["bzip2", "lzma"])
+def test_a_corrupt_entry_in_any_compression_fails_alone(api, method):
+    client, _, _ = api
+    data = make_zip({"ok.md": "# Ok\n\nx", "broken.md": "# Broken\n\n" + "words and more words " * 200}, compression=method)
+    res = post_zip(client, corrupt_entry(data, "broken.md"))
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert [n["title"] for n in body["created"]] == ["Ok"]
+    assert [f["path"] for f in body["failed"]] == ["broken.md"]
+
+
+def test_an_archive_with_an_undecodable_entry_name_is_415_not_500(api):
+    client, _, _ = api
+    data = bytearray(make_zip({"aaaa.md": "# A\n\nx"}))
+    assert data.count(b"aaaa.md") == 2  # local header and central directory
+    data = bytearray(bytes(data).replace(b"aaaa.md", b"\xff\xfe\xfd\xfc.md"))
+    central = bytes(data).find(b"PK\x01\x02")
+    data[central + 9] |= 0x08  # flag 0x800: the name is UTF-8, and it is not
+    rejected(post_zip(client, bytes(data)), 415, "ZIP")
+
+
+def test_a_name_with_a_colon_that_is_not_a_drive_letter_is_fine(api):
+    client, _, _ = api
+    body = post_zip(client, make_zip({"Q: What is a limit.md": "# Limits\n\nx"})).json()
+    assert [n["source_path"] for n in body["created"]] == ["Q: What is a limit.md"]
+
+
+def test_a_real_drive_letter_is_still_rejected(api):
+    client, _, _ = api
+    for name in ("C:/x.md", "C:\\x.md", "C:"):
+        rejected(post_zip(client, make_zip({name: "# X\n\nx"})), 415, "not allowed")

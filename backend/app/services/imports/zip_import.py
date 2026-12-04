@@ -5,14 +5,18 @@ The whole archive is rejected, importing nothing, for: a non-ZIP or corrupt file
 absolute path, '..' or a symlink (415), and any limit breach (413). Otherwise each entry is
 handled on its own: only .md/.markdown entries become notes; other files, directories and
 macOS metadata are skipped; a bad Markdown file or a title the user already has is reported,
-not fatal. Nothing is ever written to disk: entries are read into memory with a shared budget,
-and the standard library already bounds each read by the entry's header size, so a header
-cannot make an entry read past either limit.
+not fatal. Entries are read into memory (never extracted by name) against a shared budget, and the
+standard library already bounds each read by the entry's header size, so a header cannot make
+an entry read past either limit. A Markdown entry whose header says it is over 1 MB (the
+single-file limit; a note is capped at 50,000 characters anyway) is refused before it is
+read. The shared-layout parser briefly writes one entry at a time to a temporary file.
 """
 
 import io
+import lzma
 import re
 import stat
+import struct
 import unicodedata
 import zipfile
 import zlib
@@ -28,6 +32,7 @@ MAX_UPLOAD_BYTES = 5_000_000
 MAX_DECOMPRESSED_BYTES = 20_000_000
 MAX_ENTRIES = 200
 MAX_DEPTH = 5
+MAX_ENTRY_BYTES = 1_000_000  # one Markdown note, as for POST /notes/import
 MARKDOWN_SUFFIXES = {".md", ".markdown"}
 
 
@@ -54,7 +59,7 @@ def _clean_parts(name: str) -> list[str]:
     visible = "".join(ch for ch in name if unicodedata.category(ch)[0] != "C")
     unsafe = ZipRejected(415, f"ZIP entry {visible!r} is not allowed (absolute or parent-directory path)")
     for candidate in (name, visible):
-        if candidate.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", candidate):
+        if candidate.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:([\\/]|$)", candidate):
             raise unsafe
         if ".." in re.split(r"[\\/]", candidate):
             raise unsafe
@@ -74,7 +79,7 @@ def open_archive(raw: bytes) -> zipfile.ZipFile:
         raise ZipRejected(415, "File is not a ZIP archive")
     try:
         return zipfile.ZipFile(io.BytesIO(raw))
-    except zipfile.BadZipFile:
+    except (zipfile.BadZipFile, UnicodeDecodeError, ValueError, struct.error, OverflowError, OSError):
         raise ZipRejected(415, "ZIP archive is corrupt") from None
 
 
@@ -117,9 +122,12 @@ def import_zip(db: Connection, user_id: int, raw: bytes) -> dict:
         if info.flag_bits & 0x1:
             failed.append({"path": path, "reason": "ZIP entry is encrypted"})
             continue
+        if info.file_size > MAX_ENTRY_BYTES:  # judged from the header, before anything is decompressed
+            failed.append({"path": path, "reason": "Markdown file is larger than 1 MB"})
+            continue
         try:
             data = read_entry_capped(archive, info, budget)
-        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, NotImplementedError) as exc:
+        except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, OSError, EOFError, RuntimeError, NotImplementedError, ValueError) as exc:
             failed.append({"path": path, "reason": f"ZIP entry cannot be read: {exc}"})
             continue
         budget -= len(data)
