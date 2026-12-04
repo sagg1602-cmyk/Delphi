@@ -28,7 +28,7 @@ A saved interest:
 | The HTTP method | The action | GET fetches, POST creates, PATCH changes, DELETE removes. |
 | The request body | Data sent to the server | Names use snake_case. Do not send `id` or `user_id`. A PATCH sends only the fields to change. |
 | The response body | Data the server sends back | Creating and updating return the whole saved item. Lists are plain arrays, newest first. No wrapper object. |
-| Error handling | What a failure looks like | 422 means the data was invalid. 404 `{"detail": "Note not found"}` is a missing note or someone else's note. Tasks and interests use the same shape. An unknown `X-Dev-User` is 404 `{"detail": "User not found"}`. A repeated interest name for the same user is 409. 503 `{"detail": "Database unavailable"}` means the database is unreachable. 503 `{"detail": "Recommendation catalog unavailable: <path>: <problem>"}` is `POST /recommendations/generate` when `shared/fixtures/resources.json` is missing, is not valid JSON, or has an invalid entry. The message names the file and the problem, and there is no fallback list. |
+| Error handling | What a failure looks like | 422 means the data was invalid. 404 `{"detail": "Note not found"}` is a missing note or someone else's note. Tasks and interests use the same shape. An unknown `X-Dev-User` is 404 `{"detail": "User not found"}`. A repeated interest name for the same user is 409. 503 `{"detail": "Database unavailable"}` means the database is unreachable (`GET /health` is the one exception: it answers 503 `{"status": "error", "database": "unreachable"}`). 503 `{"detail": "Recommendation catalog unavailable: <path>: <problem>"}` is `POST /recommendations/generate` when `shared/fixtures/resources.json` is missing, is not valid JSON, or has an invalid entry. The message names the file and the problem, and there is no fallback list. |
 | Authentication | How we know who is calling | Header `X-Dev-User`. This is a local development header, not login. A missing header means `dev-user-1`. `get_current_user_id` in `app/api/deps.py` is the only function a later authentication change replaces. |
 
 **Who needs what.** Xitlaly and Youssef: import from `app.repositories` while the working directory is `backend/`. The function list and columns are in [app/repositories/SCHEMA.md](app/repositories/SCHEMA.md). Youssef's active rows are `list_active_tasks` (`status` is `todo`) and `list_active_interests` (`active` is true). `GET /tasks` still returns done tasks. Miya: the examples below, and the browser rule: the API allows only the origins in `CORS_ALLOW_ORIGINS` (default `http://localhost:3000`; see Configuration). `allow_headers` is `*`, so the browser may send `X-Dev-User`. Maddie: `POST /notes` accepts `title`, `content`, `source_type`, and `source_path`. Do not send the file's line-2 id. The server assigns `id`. `source_path` is the file path, and it can be omitted.
@@ -275,7 +275,7 @@ curl -s -w "\nHTTP %{http_code}\n" "http://localhost:8000/notes/search?q=binary%
 HTTP 200
 ```
 
-`q` is the query (a stopword-only or empty query returns `[]`). `limit` is 1 to 20 and defaults to 5. Each result has `note_id`, `user_id`, `title`, `excerpt`, `score`, and `source_type`, and only the caller's notes are searched. The ids below come from the fictional notes loaded with `load_notes`.
+`q` is the query (a stopword-only or empty query returns `[]`). `limit` is 1 to 20 and defaults to 5. Each result has `note_id`, `user_id`, `title`, `excerpt`, `score`, and `source_type`, and only the caller's notes are searched. The ids in this example and in the generate example below come from the fictional notes loaded with `load_notes`.
 
 ### POST /recommendations/generate
 
@@ -346,7 +346,7 @@ backend/.venv/bin/python -m unittest backend.app.services.recommendations.test_e
 A pass looks like this:
 
 ```text
-95 passed, 1 skipped, 1 warning
+109 passed, 1 skipped, 1 warning
 ```
 
 The warning says Starlette would prefer the `httpx2` package. The tests use `httpx`, and they still pass.
