@@ -347,6 +347,8 @@ The caller's knowledge graph, built from existing rows: nodes are every note, ev
 HTTP 200
 ```
 
+The graph is built in memory on each request from an inverted index (only pairs that share a word are compared). It is quick at hundreds of notes (about 0.3 s for 500 dense notes) but grows with the square of heavily overlapping notes (about 2 s for 1,000 and 12 s for 2,000 dense synthetic notes); there is no cap on a user's notes yet.
+
 Because Jaccard divides by all the words in both texts, long notes rarely reach 0.1: on the 25 fixture notes no two notes are linked. A change to the weight rule is proposed in the CONTRACT CHANGE REQUEST in `docs/handoffs/agent-backend.md` (TASK-022).
 
 ### GET /discover
@@ -413,7 +415,7 @@ backend/.venv/bin/python -m unittest backend.app.services.recommendations.test_e
 A pass looks like this:
 
 ```text
-252 passed, 1 warning
+266 passed, 1 warning
 ```
 
 The warning says Starlette would prefer the `httpx2` package. The tests use `httpx`, and they still pass.
