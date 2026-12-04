@@ -15,6 +15,7 @@ The parser for the shared layout ('# Title', then the note id) lives in markdown
 
 import re
 import tempfile
+import unicodedata
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -32,6 +33,17 @@ router = APIRouter()
 MAX_UPLOAD_BYTES = 1_000_000
 BINARY_DETAIL = "File looks binary, upload a Markdown file"
 HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*$")
+
+
+def clean_filename(name: str | None) -> str:
+    """The client's file name made safe to store: no directory part, no control characters.
+
+    Both / and \\ separate directories (browsers on Windows send either). Control and
+    format characters (NUL, ESC, bidi overrides) are removed: Postgres rejects NUL in text,
+    and the name becomes source_path and, without a heading, the note title.
+    """
+    visible = "".join(ch for ch in (name or "") if unicodedata.category(ch)[0] != "C")
+    return re.split(r"[\\/]", visible)[-1].strip() or "upload.md"
 
 
 def _as_text(raw: bytes) -> str | None:
@@ -77,7 +89,7 @@ def import_note(
     db: Connection = Depends(get_db),
     user_id: int = Depends(get_current_user_id),
 ) -> dict:
-    filename = Path(file.filename or "").name or "upload.md"
+    filename = clean_filename(file.filename)
     if Path(filename).suffix.lower() not in {".md", ".markdown"}:
         raise HTTPException(status_code=415, detail=BINARY_DETAIL)
 
@@ -89,9 +101,11 @@ def import_note(
     if b"\x00" in raw:
         raise HTTPException(status_code=415, detail=BINARY_DETAIL)
     try:
-        raw.decode("utf-8-sig")
+        text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise HTTPException(status_code=422, detail="File is not UTF-8 text") from None
+    if not text.replace("\ufeff", "").strip():  # Unicode whitespace: NBSP, U+2028, extra BOMs
+        raise HTTPException(status_code=422, detail="File is empty")
 
     title, content = parse_markdown(raw, filename)
 

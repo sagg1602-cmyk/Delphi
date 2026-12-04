@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.core.database import make_engine
 from app.main import create_app
-from app.schemas import NoteCreate
+from app.services.imports.notes_import import clean_filename
 from tests.db_setup import require_test_database_url
 
 
@@ -53,7 +53,6 @@ def test_stored_note_has_import_source_fields(client):
     assert res.status_code == 201, res.text
     body = res.json()
     assert body["source_type"] == "markdown"
-    assert "source_path" in NoteCreate.model_fields
     assert body["source_path"] == "week3.md"
 
 
@@ -134,3 +133,85 @@ def test_the_note_belongs_to_the_dev_user_who_uploaded_it(client):
     note_id = res.json()["id"]
     assert client.get(f"/notes/{note_id}", headers={"X-Dev-User": "import-other"}).status_code == 200
     assert client.get(f"/notes/{note_id}").status_code == 404  # the default dev user cannot see it
+
+
+# ---- review follow-ups: filenames, invisible-only files, error order, duplicates ----
+
+
+@pytest.mark.parametrize(
+    "raw, cleaned",
+    [
+        ("notes.md", "notes.md"),
+        ("../../etc/notes.md", "notes.md"),
+        ("..\\..\\a.md", "a.md"),
+        ("C:\\Users\\x\\notes.md", "notes.md"),
+        ("ev\x00il.md", "evil.md"),
+        ("\x1b[31mred.md", "[31mred.md"),
+        ("caf\u202e\u00e9.md", "caf\u00e9.md"),  # bidi override removed
+        ("  spaced.md  ", "spaced.md"),
+        ("", "upload.md"),
+        (None, "upload.md"),
+        ("\x00\x01", "upload.md"),
+    ],
+)
+def test_clean_filename(raw, cleaned):
+    assert clean_filename(raw) == cleaned
+
+
+def test_a_backslash_path_is_reduced_to_the_file_name(client):
+    res = upload(client, "..\\..\\a.md", b"# A\n\nx")
+    assert res.status_code == 201, res.text
+    assert res.json()["source_path"] == "a.md"
+
+
+def test_a_control_character_in_the_file_name_is_removed(client):
+    res = upload(client, "esc\x1b[0m.md", b"# T\n\nx")
+    assert res.status_code == 201, res.text
+    assert res.json()["source_path"] == "esc[0m.md"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"\xc2\xa0", b"\xe2\x80\xa8", b"\xef\xbb\xbf\xef\xbb\xbf", b"\xef\xbb\xbf \n\xc2\xa0\n"],
+    ids=["nbsp", "line-separator", "double-bom", "bom-then-blanks"],
+)
+def test_invisible_only_files_are_empty(client, data):
+    rejected(upload(client, "invisible.md", data), 422, "File is empty")
+
+
+def test_a_bom_before_real_content_is_accepted_and_not_kept(client):
+    res = upload(client, "bom.md", b"\xef\xbb\xbf# Bom Title\n\nBody text.\n")
+    assert res.status_code == 201, res.text
+    assert res.json()["title"] == "Bom Title"
+    assert "\ufeff" not in res.json()["content"]
+
+
+def test_error_order_extension_before_size_before_empty_before_binary_before_encoding(client):
+    binary = "File looks binary, upload a Markdown file"
+    rejected(upload(client, "x.pdf", b""), 415, binary)  # extension beats empty
+    rejected(upload(client, "x.pdf", b"a" * 1_100_000), 415, binary)  # extension beats size
+    rejected(upload(client, "big.md", b"\x00" * 1_100_000), 413, "File is larger than 1 MB")  # size beats binary
+    rejected(upload(client, "x.md", b"\x00\xff\xfe"), 415, binary)  # binary beats encoding
+
+
+def test_a_heading_over_200_characters_is_a_422_that_names_the_file(client):
+    res = upload(client, "long-heading.md", b"# " + b"h" * 201 + b"\n\nBody.")
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"].startswith("long-heading.md: title")
+
+
+def test_uploading_the_same_file_twice_saves_two_notes(client):
+    first = upload(client, "twice.md", b"# Twice\n\nSame body.")
+    second = upload(client, "twice.md", b"# Twice\n\nSame body.")
+    assert first.status_code == second.status_code == 201
+    assert first.json()["id"] != second.json()["id"]
+
+
+def test_the_response_has_every_note_field(client):
+    res = upload(client, "shape.md", b"# Shape\n\nBody.")
+    assert set(res.json()) == {"id", "user_id", "title", "content", "source_type", "source_path", "created_at", "updated_at"}
+
+
+def test_an_unknown_dev_user_is_a_404(client):
+    res = upload(client, "who.md", b"# Who\n\nBody.", headers={"X-Dev-User": "nobody-here"})
+    rejected(res, 404, "User not found")
