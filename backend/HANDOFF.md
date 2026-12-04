@@ -24,7 +24,7 @@ A saved interest:
 
 | What we agree on | What it means | Delphi, as built |
 | --- | --- | --- |
-| The path (URL) | The web address of the resource | `/health`, `/notes`, `/notes/{id}`, `/notes/search`, `/notes/import`, `/tasks`, `/tasks/{id}`, `/interests`, `/interests/{id}`, `/recommendations/generate`. No `/api/v1`. Local address: http://localhost:8000. |
+| The path (URL) | The web address of the resource | `/health`, `/notes`, `/notes/{id}`, `/notes/search`, `/notes/import`, `/notes/import/zip`, `/graph`, `/discover`, `/tasks`, `/tasks/{id}`, `/interests`, `/interests/{id}`, `/recommendations/generate`. No `/api/v1`. Local address: http://localhost:8000. |
 | The HTTP method | The action | GET fetches, POST creates, PATCH changes, DELETE removes. |
 | The request body | Data sent to the server | Names use snake_case. Do not send `id` or `user_id`. A PATCH sends only the fields to change. |
 | The response body | Data the server sends back | Creating and updating return the whole saved item. Lists are plain arrays, newest first. No wrapper object. |
@@ -313,7 +313,50 @@ Rejections, each `{"detail": ...}`:
 | 422 | `File is not UTF-8 text` | The bytes are not valid UTF-8 |
 | 422 | `<file name>: <field>: <message>` (a single string, unlike the list in Invalid input below) | A note over 50,000 characters, a title (first heading) over 200 characters, or a file name over 500 characters |
 
-Notes are capped at 50,000 characters, so a file between about 50 KB and the 1 MB limit is a 422, not a 413. Uploading the same file twice saves two notes. A missing `file` field is also 422. The 1 MB check runs after the server has received the upload, so it limits what is stored, not what is sent; this is a local development API and must not be exposed. Every other route accepts JSON; this is the only multipart route. It is registered before `/notes/{id}` so `import` is never read as an id.
+Notes are capped at 50,000 characters, so a file between about 50 KB and the 1 MB limit is a 422, not a 413. Uploading the same file twice saves two notes. A missing `file` field is also 422. The 1 MB check runs after the server has received the upload, so it limits what is stored, not what is sent; this is a local development API and must not be exposed. Every other route accepts JSON except `POST /notes/import/zip`, the other multipart route. It is registered before `/notes/{id}` so `import` is never read as an id.
+
+### POST /notes/import/zip
+
+Import the Markdown files in a ZIP export (multipart field `file`). Limits: upload 5,000,000 bytes, 20,000,000 bytes once decompressed, 200 entries, path depth 5. Only `.md` and `.markdown` entries become notes (`source_type` `markdown`, `source_path` the path inside the archive); other files, directories and macOS metadata (`__MACOSX/`, `._name`) are skipped. A title the user already has (ignoring case and extra spaces) is skipped, including a repeat inside the same archive. A bad Markdown entry (empty, binary, not UTF-8, over the note limits) or an unreadable or encrypted entry goes in `failed`; the rest still import. The response is always 200 for a readable archive, even when nothing was created.
+
+```text
+{"created":[{"id":27,"title":"Zip Week One","source_path":"course/week1.md"}],"skipped":[{"path":"course/diagram.png","reason":"Not a Markdown file"}],"failed":[{"path":"course/empty.md","reason":"File is empty"}]}
+HTTP 200
+```
+
+The whole archive is refused, and nothing is imported, in these cases, each `{"detail": ...}`:
+
+| Status | Detail | When |
+| --- | --- | --- |
+| 415 | `File is not a ZIP archive` / `ZIP archive is corrupt` | Not a ZIP, or damaged |
+| 415 | `ZIP entry '<name>' is not allowed (absolute or parent-directory path)` | An absolute path, a drive letter, or `..` (with `/` or `\`) anywhere |
+| 415 | `ZIP entry '<name>' is a symlink, which is not allowed` | Any symlink entry |
+| 413 | `File is larger than 5 MB` | The upload is over 5,000,000 bytes |
+| 413 | `ZIP has more than 200 entries` | More than 200 entries, directories included |
+| 413 | `ZIP entry '<path>' is deeper than 5 levels` | A path of more than 5 parts |
+| 413 | `ZIP expands to more than 20 MB` | The declared or actual decompressed size is over 20,000,000 bytes |
+
+Nothing is written to disk; entries are read into memory against a shared 20 MB budget. The 5 MB check runs after the server has received the upload (see the single-file route).
+
+### GET /graph
+
+The caller's knowledge graph, built from existing rows: nodes are every note, every to-do task and every active interest; an edge joins two nodes that share keywords (the search stopwords apply, and task titles also drop the task filler words such as `problem` and `set`). `weight` is the Jaccard overlap of the two keyword sets (title and body for notes), edges under 0.1 are dropped, and each node keeps at most its 5 strongest edges. Nodes are sorted by `id`, edges by `weight` descending then `source` then `target`. Only the caller's rows appear; a user with none gets `{"nodes":[],"edges":[]}`.
+
+```text
+{"nodes":[{"id":"interest-1","type":"interest","ref_id":1,"label":"python"},{"id":"note-1","type":"note","ref_id":1,"label":"Binary Search"},{"id":"task-1","type":"task","ref_id":1,"label":"Practice binary search in Python"}],"edges":[{"source":"interest-1","target":"task-1","weight":0.333,"terms":["python"]},{"source":"note-1","target":"task-1","weight":0.25,"terms":["binary","search"]}]}
+HTTP 200
+```
+
+Because Jaccard divides by all the words in both texts, long notes rarely reach 0.1: on the 25 fixture notes no two notes are linked. A change to the weight rule is proposed in the CONTRACT CHANGE REQUEST in `docs/handoffs/agent-backend.md` (TASK-022).
+
+### GET /discover
+
+Catalog resources ranked for the caller. `limit` is 1 to 100 and defaults to 20. A resource scores 1.0 for each active interest named in its `tags` plus 0.25 for each word shared by its title or description and the caller's note titles; scores are divided by the best score so the top result is `1.0`; resources that score 0 are left out; ties go to the lower resource id. `resource` is the catalog entry as it is in `shared/fixtures/resources.json`. A bad catalog is the same 503 as `POST /recommendations/generate`.
+
+```text
+[{"resource":{"id":"res-02","title":"bisect: Array bisection algorithm","url":"https://docs.python.org/3/library/bisect.html","description":"Standard-library module for binary search on sorted lists, with examples.","content_type":"documentation","estimated_minutes":15,"tags":["python","binary-search","algorithms","sorted-list"]},"matched_interests":["python"],"matched_terms":["binary","search"],"score":1.0}]
+HTTP 200
+```
 
 ### Invalid input (422)
 
@@ -370,7 +413,7 @@ backend/.venv/bin/python -m unittest backend.app.services.recommendations.test_e
 A pass looks like this:
 
 ```text
-209 passed, 1 warning
+252 passed, 1 warning
 ```
 
 The warning says Starlette would prefer the `httpx2` package. The tests use `httpx`, and they still pass.
