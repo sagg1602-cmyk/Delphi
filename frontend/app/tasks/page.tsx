@@ -165,11 +165,10 @@ export default function TasksPage() {
         <p className="mt-1 text-stone-500">What&apos;s on your plate. Delphi uses due dates to plan your Today.</p>
       </header>
 
-      {missing && (
-        <p role="status" className="text-sm text-stone-600">
-          That task isn&apos;t in your list anymore.
-        </p>
-      )}
+      {/* Always mounted so screen readers announce the text when it appears; sr-only (no layout space) while empty */}
+      <p role="status" className={missing ? "text-sm text-stone-600" : "sr-only"}>
+        {missing ? "That task isn't in your list anymore." : ""}
+      </p>
 
       {/* Add a task */}
       <form onSubmit={handleAdd} className="rounded-2xl border border-stone-200 bg-white p-5">
@@ -240,7 +239,7 @@ export default function TasksPage() {
                 id={`task-${task.id}`}
                 tabIndex={-1}
                 onBlur={clearHighlightOnBlur(task.id)}
-                className={`flex items-center gap-3 py-3 outline-none ${busy ? "opacity-50" : ""} ${highlightClass(task.id)}`}
+                className={`flex items-center gap-3 py-3 outline-hidden ${busy ? "opacity-50" : ""} ${highlightClass(task.id)}`}
               >
                 <input
                   type="checkbox"
@@ -281,7 +280,7 @@ export default function TasksPage() {
                 id={`task-${task.id}`}
                 tabIndex={-1}
                 onBlur={clearHighlightOnBlur(task.id)}
-                className={`text-sm text-stone-400 line-through outline-none ${highlightClass(task.id)}`}
+                className={`text-sm text-stone-400 line-through outline-hidden ${highlightClass(task.id)}`}
               >
                 {task.title}
               </li>
