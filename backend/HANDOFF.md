@@ -24,7 +24,7 @@ A saved interest:
 
 | What we agree on | What it means | Delphi, as built |
 | --- | --- | --- |
-| The path (URL) | The web address of the resource | `/health`, `/notes`, `/notes/{id}`, `/notes/search`, `/tasks`, `/tasks/{id}`, `/interests`, `/interests/{id}`, `/recommendations/generate`. No `/api/v1`. Local address: http://localhost:8000. |
+| The path (URL) | The web address of the resource | `/health`, `/notes`, `/notes/{id}`, `/notes/search`, `/notes/import`, `/tasks`, `/tasks/{id}`, `/interests`, `/interests/{id}`, `/recommendations/generate`. No `/api/v1`. Local address: http://localhost:8000. |
 | The HTTP method | The action | GET fetches, POST creates, PATCH changes, DELETE removes. |
 | The request body | Data sent to the server | Names use snake_case. Do not send `id` or `user_id`. A PATCH sends only the fields to change. |
 | The response body | Data the server sends back | Creating and updating return the whole saved item. Lists are plain arrays, newest first. No wrapper object. |
@@ -290,6 +290,31 @@ HTTP 200
 
 The body is `{"recommendations": [...]}` with at most two cards, built on request from the caller's saved rows and `shared/fixtures/resources.json`. Nothing is saved. `type` is `study` (action `open_task`, target is a task id) or `discovery` (action `open_url`, target is a catalog URL). Every `evidence` item (`task`, `note`, `interest`, `resource`) names a saved row or a catalog entry. Ids and wording depend on what is saved; this example is `dev-user-1` after `python -m app.seed` and `load_notes`. A user with no tasks or interests gets `{"recommendations":[]}`. A bad catalog is a 503 (see the error table).
 
+### POST /notes/import
+
+Save one Markdown file as a note for the caller. Multipart form field `file`, a `.md` or `.markdown` file of at most 1,000,000 bytes. The title is the first heading, or the file name without its extension if there is none. `source_type` is `markdown` and `source_path` is the original file name (any directory part is dropped). A file in the shared note layout (`# Title`, then a line with only the note id) loses the id line; plain Markdown needs no id.
+
+```bash
+curl -s -w "\nHTTP %{http_code}\n" -F "file=@ml-basics.md;type=text/markdown" http://localhost:8000/notes/import
+```
+
+```text
+{"id":26,"user_id":1,"title":"Gradient Descent","content":"# Gradient Descent\n\nWalk downhill on the loss surface.","source_type":"markdown","source_path":"ml-basics.md","created_at":"2026-12-04T08:02:11.774567Z","updated_at":"2026-12-04T08:02:11.774567Z"}
+HTTP 201
+```
+
+Rejections, each `{"detail": ...}`:
+
+| Status | Detail | When |
+| --- | --- | --- |
+| 415 | `File looks binary, upload a Markdown file` | The file contains a NUL byte, or its name does not end in `.md` or `.markdown` |
+| 413 | `File is larger than 1 MB` | More than 1,000,000 bytes |
+| 422 | `File is empty` | No bytes, only whitespace, or only a byte-order mark |
+| 422 | `File is not UTF-8 text` | The bytes are not valid UTF-8 |
+| 422 | (field and message) | A note over the 50,000-character limit, or a title over 200 characters |
+
+A missing `file` field is also 422. Every other route accepts JSON; this is the only multipart route. It is registered before `/notes/{id}` so `import` is never read as an id.
+
 ### Invalid input (422)
 
 A title that is empty after trimming is rejected. The message names the field. Sending `user_id` or `id` is also a 422.
@@ -341,12 +366,11 @@ The recommendation engine's unit tests import `backend.app`, so they run from th
 backend/.venv/bin/python -m unittest backend.app.services.recommendations.test_engine
 ```
 
-`tests/test_import_notes.py` is skipped: `POST /notes/import` is not a registered route.
 
 A pass looks like this:
 
 ```text
-109 passed, 1 skipped, 1 warning
+170 passed, 1 warning
 ```
 
 The warning says Starlette would prefer the `httpx2` package. The tests use `httpx`, and they still pass.
