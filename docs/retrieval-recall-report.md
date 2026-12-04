@@ -6,10 +6,10 @@
 | | |
 |---|---|
 | Date (UTC) | 2026-12-04 |
-| Code commit | `aaa747b` (branch `agent/backend`) |
+| Code commit | `d275fcc` (branch `agent/backend`) |
 | Fixture revision | `3a14b9d`, the last commit that touched `backend/test_data/notes/` (25 notes) |
 | Database | a disposable `_test` PostgreSQL database; the check runs in a transaction and rolls back |
-| Retrieval code changed | No. `app/services/memory/retrieval.py` is untouched by this task |
+| Retrieval code changed | TASK-011 changed none. TASK-012 (`688a13e`) then changed `build_task_query` (task-title filler words), so this report was regenerated after it and the two task-style rows below changed |
 
 ## Command
 
@@ -43,8 +43,8 @@ changed after seeing a result.
 | HIT | `conditioned stimulus unconditioned response` | [11, 12] | [11, 12] |
 | HIT | `Pavlov bell dogs salivated` | [12] | [12] |
 | HIT | `washers dryers quarters detergent` | [25] | [25] |
-| HIT | `practice sorted list algorithms computer science` | [3] | [3] |
-| HIT | `stats homework residuals data science` | [7] | [7] |
+| HIT | `sorted list algorithms computer science` | [3] | [3] |
+| HIT | `stats residuals data science` | [7] | [7] |
 | HIT | `physics quiz force mass acceleration` | [5] | [5] |
 | HIT | `heart ventricles atria valves` | [23] | [23] |
 | HIT | `Marbury Madison judicial review Supreme Court` | [19] | [19] |
@@ -54,10 +54,24 @@ changed after seeing a result.
 Scenario mix: 3 title matches, 3 body-only matches, 1 near-duplicate pair (Classical
 Conditioning 11 and Pavlov's Dogs 12), 1 query for the deliberately unrelated note (Dorm
 Laundry Schedule, 25), 3 task-style queries built with `build_task_query`, 4 other single-topic
-lookups (one of them, `Pavlov bell dogs salivated`, separates the two near-duplicate notes),
-and 1 no-match query. The harness can report a miss: with two deliberately wrong
+lookups (one of them, `Pavlov bell dogs salivated`, targets note 12 of the near-duplicate pair; the
+observed top 5 was `[12]`, but a result of `[11, 12]` would also count as a HIT), and 1 no-match query. The harness can report a miss: with two deliberately wrong
 expectations added in a scratch run, it printed 2 `MISS` lines and `16/18 = 0.89`. Two runs of
 the real scenarios gave identical output.
+
+## Before and after TASK-012
+
+TASK-012 drops task-title filler words (`problem`, `set`, `practice`, `homework`, ...) from the query
+built by `build_task_query`. Only the two task-style scenarios change their query text:
+
+| | Before (`aaa747b`) | After (`d275fcc`) |
+|---|---|---|
+| Task-style query 1 | `practice sorted list algorithms computer science` | `sorted list algorithms computer science` |
+| Task-style query 2 | `stats homework residuals data science` | `stats residuals data science` |
+| Fixture-mode result | `Recall@5 = 16/16 = 1.00 (fixtures 3a14b9d)` | `Recall@5 = 16/16 = 1.00 (fixtures 3a14b9d)` |
+| Original 10-scenario mode | `Recall@5 over 10 scenarios: 1.00` | `Recall@5 over 10 scenarios: 1.00` |
+
+Recall@5 did not drop, and the word list was not adjusted to the result.
 
 ## Misses
 
@@ -76,7 +90,10 @@ good in general.
   (Plate Tectonics; its text contains "past"). The original mode shows the same pattern: `Econ
   problem set on equilibrium price` returned notes 2, 4, 21 and 24, which probably came from the
   generic words "problem set" (not confirmed by inspecting the ranking). Extra notes like these
-  could show up as weak evidence on a card. TASK-012 covers the task-title case.
+  could show up as weak evidence on a card. TASK-012 fixes this kind of problem for task titles, but this
+  Econ query is a raw string, not built by `build_task_query`, so TASK-012 does not change it. Also not
+  fixed: a title like `Problem set 3` reduces to the query `3` after filler removal, which can match
+  unrelated notes containing a bare `3`, and inflected forms (`Reviewing`) are not in the filler list.
 - **Small sample.** N = 16 over 25 notes, written by the same agent that ran them. It is a
   regression guard and a sanity check, not an evaluation.
 
@@ -88,7 +105,30 @@ These are cited, not duplicated. They run in the normal suite (`cd backend && py
 - A deleted note is absent from search: `tests/test_retrieval.py::test_deleted_note_disappears`
 - A stopword-only query returns `[]`: `tests/test_retrieval.py::test_only_stopwords_returns_empty_list`
 
-## Raw output
+## Raw output (after TASK-012, commit `d275fcc`)
+
+```text
+fixture id -> database id: {1: 3, 2: 4, 3: 5, 4: 6, 5: 7, 6: 8, 7: 9, 8: 10, 9: 11, 10: 12, 11: 13, 12: 14, 13: 15, 14: 16, 15: 17, 16: 18, 17: 19, 18: 20, 19: 21, 20: 22, 21: 23, 22: 24, 23: 25, 24: 26, 25: 27}
+  HIT   'Photosynthesis Calvin cycle chloroplasts'  expected [1]  top-5 [1]
+  HIT   'Binary search sorted list'  expected [3]  top-5 [3]
+  HIT   'French Revolution Bastille Reign of Terror'  expected [4]  top-5 [4, 17]
+  HIT   'thylakoids stroma chlorophyll'  expected [1]  top-5 [1]
+  HIT   'electronegativity fluorine atomic radius'  expected [9]  top-5 [9]
+  HIT   'categorical imperative duty'  expected [21]  top-5 [21]
+  HIT   'conditioned stimulus unconditioned response'  expected [11, 12]  top-5 [11, 12]
+  HIT   'Pavlov bell dogs salivated'  expected [12]  top-5 [12]
+  HIT   'washers dryers quarters detergent'  expected [25]  top-5 [25]
+  HIT   'sorted list algorithms computer science'  expected [3]  top-5 [3]
+  HIT   'stats residuals data science'  expected [7]  top-5 [7]
+  HIT   'physics quiz force mass acceleration'  expected [5]  top-5 [5]
+  HIT   'heart ventricles atria valves'  expected [23]  top-5 [23]
+  HIT   'Marbury Madison judicial review Supreme Court'  expected [19]  top-5 [19]
+  HIT   'preterite imperfect Spanish past tense'  expected [22]  top-5 [22, 10]
+  HIT   'quantum chromodynamics gluon confinement'  expected []  top-5 []
+Recall@5 = 16/16 = 1.00 (fixtures 3a14b9d)
+```
+
+## Raw output before TASK-012 (commit `aaa747b`)
 
 ```text
 fixture id -> database id: {1: 7, 2: 8, 3: 9, 4: 10, 5: 11, 6: 12, 7: 13, 8: 14, 9: 15, 10: 16, 11: 17, 12: 18, 13: 19, 14: 20, 15: 21, 16: 22, 17: 23, 18: 24, 19: 25, 20: 26, 21: 27, 22: 28, 23: 29, 24: 30, 25: 31}
