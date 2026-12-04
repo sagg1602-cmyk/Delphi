@@ -264,6 +264,32 @@ HTTP 200
 
 Send `active` true to turn it back on. A missing interest is HTTP 404 `{"detail":"Interest not found"}`.
 
+### GET /notes/search
+
+```bash
+curl -s -w "\nHTTP %{http_code}\n" "http://localhost:8000/notes/search?q=binary%20search&limit=2"
+```
+
+```text
+[{"note_id":3,"user_id":1,"title":"Binary Search","excerpt":"Binary search finds a target in a sorted list by repeatedly halving the search range. Compare the middle element to the target, then discard the half that canno...","score":0.406,"source_type":"manual"}]
+HTTP 200
+```
+
+`q` is the query (a stopword-only or empty query returns `[]`). `limit` is 1 to 20 and defaults to 5. Each result has `note_id`, `user_id`, `title`, `excerpt`, `score`, and `source_type`, and only the caller's notes are searched. The ids below come from the fictional notes loaded with `load_notes`.
+
+### POST /recommendations/generate
+
+```bash
+curl -s -w "\nHTTP %{http_code}\n" -X POST http://localhost:8000/recommendations/generate
+```
+
+```text
+{"recommendations":[{"id":"study-1","type":"study","title":"Work on Practice binary search in Python","reason":"Practice binary search in Python is due in 2 day(s). Your note \"Binary Search\" shares topic keywords and may help you get started.","estimated_minutes":25,"evidence":[{"type":"task","id":1,"label":"Practice binary search in Python"},{"type":"note","id":3,"label":"Binary Search"}],"action":{"type":"open_task","target":1}},{"id":"discovery-res-16","type":"discovery","title":"Explore scikit-learn: Linear Models","reason":"This catalog resource matches your active interests: Python, data-science. It also shares topic keywords with \"Linear Regression\".","estimated_minutes":15,"evidence":[{"type":"interest","id":1,"label":"Python"},{"type":"interest","id":2,"label":"data-science"},{"type":"resource","id":"res-16","label":"scikit-learn: Linear Models"},{"type":"note","id":7,"label":"Linear Regression"}],"action":{"type":"open_url","target":"https://scikit-learn.org/stable/modules/linear_model.html"}}]}
+HTTP 200
+```
+
+The body is `{"recommendations": [...]}` with at most two cards, built on request from the caller's saved rows and `shared/fixtures/resources.json`. Nothing is saved. `type` is `study` (action `open_task`, target is a task id) or `discovery` (action `open_url`, target is a catalog URL). Every `evidence` item (`task`, `note`, `interest`, `resource`) names a saved row or a catalog entry. Ids and wording depend on what is saved; this example is `dev-user-1` after `python -m app.seed` and `load_notes`. A user with no tasks or interests gets `{"recommendations":[]}`. A bad catalog is a 503 (see the error table).
+
 ### Invalid input (422)
 
 A title that is empty after trimming is rejected. The message names the field. Sending `user_id` or `id` is also a 422.
